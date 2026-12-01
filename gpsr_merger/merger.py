@@ -14,6 +14,10 @@ order that:
     DP over per-command progress vectors at the *segment* granularity,
     allowing gripper-neutral segments of any command to interleave inside
     another command's atomic block,
+  * prices each hop from where the previous segment *ends* (an escort's
+    destination) and runs actions before a command's first ``go_to`` at the
+    robot's start position (driving back there when ``origin_name`` is given),
+  * optionally prices the final drive back to the instruction point (``return_to``),
   * dedups back-to-back same-location ``go_to`` actions in the final plan.
 
 Pipeline:
@@ -31,12 +35,21 @@ The merger is intentionally framework-free: it talks to BAML objects via
 ``getattr`` so unit tests can pass simple stand-ins.
 """
 
-from dataclasses import dataclass
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Tuple
+from dataclasses import dataclass, field, replace
+from math import isfinite
+from types import SimpleNamespace
+from typing import Any, Callable, Dict, FrozenSet, Mapping, List, Optional, Sequence, Tuple
 
 # Action-kind classifications.
 _GRIPPER_ACQUIRES = frozenset({"pick_object"})
 _GRIPPER_RELEASES = frozenset({"give_object", "place_object"})
+# Escorts end at their destination: kind -> field holding it.
+_ESCORT_DESTINATION = {
+    "follow_person_until": "destination",
+    "guide_person_to": "destination_room",
+}
+# Stands for the robot's start position in the cost matrix.
+_ORIGIN = object()
 # Sentinel cost for any edge touching an unresolved (None) coordinate. Well
 # above any realistic indoor navigation distance, so the DP avoids unknown
 # locations unless the per-command prefix forces them into a slot.
@@ -45,10 +58,12 @@ LARGE_M = 1000.0
 # Max DP states (n * prod(L_c + 1)) before falling back to sequential.
 _STATE_CAP = 200_000
 
-# Tiebreaker weight: tiny per-cross-command-switch penalty so equal-cost
-# schedules prefer per-command sequential order. Must stay well below any
-# real distance difference.
-_TIEBREAK_EPSILON = 1e-6
+class InfeasibleResidual(ValueError):
+    """A legal residual schedule could not be produced within the planning bound."""
+
+
+class NoInterleavingSchedule(ValueError):
+    """No feasible complete schedule has the requested terminal bonus bit."""
 
 
 @dataclass
@@ -61,12 +76,15 @@ class PlanAction:
     location: Optional[str]
     requires_gripper: bool
     releases_gripper: bool
+    purpose: str = "plan"
+    navigation_goals: Tuple[Tuple[int, int], ...] = ()
 
 
 @dataclass
 class InterleavedPlan:
     actions: List[PlanAction]
     fallback: List[List[PlanAction]]
+    origin_name: Optional[str] = None
 
 
 Locator = Callable[[str], Optional[Tuple[float, float]]]
@@ -87,6 +105,14 @@ class _Segment:
     # (True = held, False = empty); None if it has no gripper action,
     # i.e. the segment is gripper-neutral.
     ends_holding: Optional[bool] = None
+    # Where the robot stands after the segment if an escort moved it.
+    exit: Optional[str] = None
+    # True for actions before the command's first go_to: they run at the origin.
+    at_origin: bool = False
+    # Escorts with a destination, in order: (gripper state set earlier in the
+    # segment, None if the segment's start state still holds; destination).
+    escorts: List[Tuple[Optional[bool], str]] = field(default_factory=list)
+    held_dwell_m: Tuple[float, float] = (0.0, 0.0)
     reads: FrozenSet[_Var] = frozenset()
     writes: FrozenSet[_Var] = frozenset()
 
@@ -95,32 +121,54 @@ def _kind(action: Any) -> str:
     return getattr(action, "action", "") or ""
 
 
-def _decompose(cmd_idx: int, command: Any) -> List[_Segment]:
+def _decompose(cmd_idx: int, command: Any, dwell_m: Optional[Mapping[str, float]] = None) -> List[_Segment]:
     """Split a command's action list into go_to-led segments."""
     actions = list(getattr(command, "commands", []))
     segments: List[_Segment] = []
     cur_loc: Optional[str] = None
     cur_indices: List[int] = []
     cur_end: Optional[bool] = None
+    cur_exit: Optional[str] = None
+    cur_escorts: List[Tuple[Optional[bool], str]] = []
+    seen_go_to = False
 
     def flush() -> None:
-        nonlocal cur_indices, cur_end, cur_loc
+        nonlocal cur_indices, cur_end, cur_exit, cur_escorts
         if cur_indices:
+            held_dwell = [0.0, 0.0]
+            if dwell_m:
+                for initial in (0, 1):
+                    held = bool(initial)
+                    for idx in cur_indices:
+                        kind = _kind(actions[idx])
+                        if held and kind != "go_to":
+                            held_dwell[initial] += dwell_m.get(kind, 0.0)
+                        if kind in _GRIPPER_ACQUIRES:
+                            held = True
+                        elif kind in _GRIPPER_RELEASES:
+                            held = False
             segments.append(
                 _Segment(
                     cmd=cmd_idx,
                     indices=list(cur_indices),
                     location=cur_loc,
                     ends_holding=cur_end,
+                    exit=cur_exit,
+                    at_origin=not seen_go_to,
+                    escorts=cur_escorts,
+                    held_dwell_m=tuple(held_dwell),
                 )
             )
         cur_indices = []
         cur_end = None
+        cur_exit = None
+        cur_escorts = []
 
     for i, action in enumerate(actions):
         kind = _kind(action)
         if kind == "go_to":
             flush()
+            seen_go_to = True
             cur_loc = getattr(action, "location_to_go", None)
             cur_indices.append(i)
         else:
@@ -129,34 +177,35 @@ def _decompose(cmd_idx: int, command: Any) -> List[_Segment]:
                 cur_end = True
             if kind in _GRIPPER_RELEASES:
                 cur_end = False
+            if kind in _ESCORT_DESTINATION:
+                dest = getattr(action, _ESCORT_DESTINATION[kind], None)
+                if isinstance(dest, str) and dest.strip():
+                    cur_exit = dest
+                    cur_escorts.append((cur_end, dest))
     flush()
     return segments
 
 
-# State is keyed by place, not by name: the parser names objects and people
-# inconsistently across commands, but every action has a place. A place None
-# (unknown) overlaps every place.
+# Object and person poses are keyed by place. Attention is a single shared
+# variable: finding someone at any place changes whom the robot attends to.
 _OBJECTS = "objects"
 _PEOPLE = "people"
+_ATTENTION = "attention"
 
 # kind -> (domains read, domains written) at the current place.
 # Unlisted kinds touch no shared state.
 _EFFECTS = {
     "pick_object": ({_OBJECTS}, {_OBJECTS}),
     "place_object": (set(), {_OBJECTS}),
-    "give_object": ({_PEOPLE}, set()),
+    "give_object": ({_PEOPLE}, {_OBJECTS}),
     "count": ({_OBJECTS, _PEOPLE}, set()),
     "get_visual_info": ({_OBJECTS}, set()),
-    "find_person": ({_PEOPLE}, set()),
-    "find_person_by_name": ({_PEOPLE}, set()),
-    "get_person_info": ({_PEOPLE}, set()),
+    "find_person": ({_PEOPLE}, {_ATTENTION}),
+    "find_person_by_name": ({_PEOPLE}, {_ATTENTION}),
+    "get_person_info": ({_PEOPLE, _ATTENTION}, set()),
     # Escorts also write the destination; see _action_effects.
-    "follow_person_until": ({_PEOPLE}, {_PEOPLE}),
-    "guide_person_to": ({_PEOPLE}, {_PEOPLE}),
-}
-_ESCORT_DESTINATION = {
-    "follow_person_until": "destination",
-    "guide_person_to": "destination_room",
+    "follow_person_until": ({_PEOPLE, _ATTENTION}, {_PEOPLE}),
+    "guide_person_to": ({_PEOPLE, _ATTENTION}, {_PEOPLE}),
 }
 
 
@@ -173,8 +222,8 @@ def _action_effects(action: Any, here: Optional[str]) -> Tuple[set, set, Optiona
     if kind == "go_to":
         return set(), set(), _norm_location(getattr(action, "location_to_go", None))
     read_domains, write_domains = _EFFECTS.get(kind, (set(), set()))
-    reads = {(d, here) for d in read_domains}
-    writes = {(d, here) for d in write_domains}
+    reads = {(d, None if d == _ATTENTION else here) for d in read_domains}
+    writes = {(d, None if d == _ATTENTION else here) for d in write_domains}
     here_after = here
     if kind in _ESCORT_DESTINATION:
         here_after = _norm_location(getattr(action, _ESCORT_DESTINATION[kind], None))
@@ -182,9 +231,10 @@ def _action_effects(action: Any, here: Optional[str]) -> Tuple[set, set, Optiona
     return reads, writes, here_after
 
 
-def _annotate_effects(segments: Sequence[_Segment], command: Any) -> None:
+def _annotate_effects(segments: Sequence[_Segment], command: Any, start: Optional[str] = None) -> None:
+    """Read/write sets per segment; actions before the first go_to act at ``start``."""
     actions = list(getattr(command, "commands", []))
-    here: Optional[str] = None
+    here: Optional[str] = _norm_location(start)
     for seg in segments:
         reads: set = set()
         writes: set = set()
@@ -256,37 +306,67 @@ def _euclidean_distance(locator: Locator, origin: Optional[Tuple[float, float]])
     return dist
 
 
-def _cost_matrix(
-    segments: Sequence[_Segment],
-    distance: DistanceFn,
-    has_origin: bool,
-) -> Tuple[List[float], List[List[float]]]:
-    """Seed costs and segment-to-segment costs, querying ``distance`` once per
-    distinct location pair. Unresolved or unreachable locations cost LARGE_M."""
+def _pricer(distance: DistanceFn, has_origin: bool) -> Callable[[Any, Any], float]:
+    """``cost(a, b)`` between names or ``_ORIGIN``, querying ``distance`` once per
+    distinct pair. Unresolved or unreachable locations cost LARGE_M."""
     memo: dict = {}
 
-    def cost(a: Optional[str], b: Optional[str]) -> float:
-        if b is None:
+    def cost(a: Any, b: Any) -> float:
+        if a is None or b is None:
             return LARGE_M
         if a == b:
             return 0.0
+        if a is _ORIGIN or b is _ORIGIN:
+            if not has_origin:
+                # Unknown origin: leaving it is free, returning to it is not.
+                return 0.0 if a is _ORIGIN else LARGE_M
+            a, b = None, (b if a is _ORIGIN else a)
         if (a, b) not in memo:
             d = distance(a, b)
             memo[(a, b)] = LARGE_M if d is None or not d < LARGE_M else d
         return memo[(a, b)]
 
+    return cost
+
+
+def _cost_matrix(
+    segments: Sequence[_Segment],
+    distance: DistanceFn,
+    has_origin: bool,
+    origin_name: Optional[str] = None,
+) -> Tuple[List[float], List[List[float]]]:
+    """Seed costs and segment-to-segment costs."""
+    cost = _pricer(distance, has_origin)
     M = len(segments)
-    locs = [seg.location for seg in segments]
-    seed = [cost(None, locs[u]) if has_origin else 0.0 for u in range(M)]
-    edge = [
-        [LARGE_M if locs[a] is None else cost(locs[a], locs[b]) for b in range(M)]
-        for a in range(M)
-    ]
+    start = _ORIGIN if origin_name is None else origin_name
+    entry = [start if seg.at_origin else seg.location for seg in segments]
+    leave = [entry[u] if seg.exit is None else seg.exit for u, seg in enumerate(segments)]
+    seed = [cost(_ORIGIN, entry[u]) if has_origin and not seg.at_origin else 0.0
+            for u, seg in enumerate(segments)]
+    edge = [[cost(leave[a], entry[b]) for b in range(M)] for a in range(M)]
     return seed, edge
 
 
+def _carried_inside(segments: Sequence[_Segment], cost: Callable[[Any, Any], float],
+                    start: Any) -> List[Tuple[float, float]]:
+    """Per segment, escort metres driven while holding: (starting empty, starting
+    held). Actions before the first go_to start at ``start``; unknown legs count 0."""
+    out = []
+    for seg in segments:
+        here = start if seg.at_origin else seg.location
+        carried = [0.0, 0.0]
+        for held_now, dest in seg.escorts:
+            d = cost(here, dest)
+            for start_held in (0, 1):
+                if (start_held if held_now is None else held_now) and d < LARGE_M:
+                    carried[start_held] += d
+            here = dest
+        out.append((carried[0], carried[1]))
+    return out
+
+
 def _build_holding_after(
-    segments_per_cmd: Sequence[Sequence[_Segment]],
+    segments_per_cmd: Sequence[Sequence[_Segment]], initial_holder: Optional[int] = None,
 ) -> List[List[bool]]:
     """For each command c, ``holding_after[c][p]`` is True iff scheduling
     ``p`` segments of cmd c (in source order) leaves the gripper held.
@@ -294,9 +374,9 @@ def _build_holding_after(
     p ranges 0..len(segments_per_cmd[c]).
     """
     result: List[List[bool]] = []
-    for segs in segments_per_cmd:
-        held = False
-        ha = [False]
+    for cmd, segs in enumerate(segments_per_cmd):
+        held = cmd == initial_holder
+        ha = [held]
         for seg in segs:
             # Order within the segment matters: "place, pick" ends held.
             if seg.ends_holding is not None:
@@ -332,35 +412,58 @@ def _optimal_schedule(
     distance: DistanceFn,
     has_origin: bool,
     needs: Optional[Sequence[Sequence[Sequence[Tuple[int, int]]]]] = None,
+    origin_name: Optional[str] = None,
+    holding_penalty: float = 0.0,
+    *,
+    navigation_overhead: float = 0.0,
+    greedy: bool = False,
+    interleaved: Optional[bool] = None,
+    return_to: Optional[str] = None,
 ) -> List[int]:
     """DP over per-command progress vectors.
 
     State (k, last): k[c] = segments of command c done, last = command that
     ran the latest segment (-1 at the start). ``seg_ids[c][j]`` is the flat
     index of command c's j-th segment. States are expanded in layers of equal
-    sum(k). O(n^2 * prod(L_c + 1)).
+    sum(k). O(n^2 * prod(L_c + 1)). Until the robot moves, steps cost ``seed``.
+    Every metre driven while holding an object, on a hop or escorting inside a
+    segment, costs ``holding_penalty`` extra.
+    Optionally charge a fixed cost for driving to a segment.
+    ``return_to`` prices the drive there after the last segment like a hop.
     """
     M = len(segments)
     if M == 0:
         return []
 
-    seed, edge = _cost_matrix(segments, distance, has_origin)
+    seed, edge = _cost_matrix(segments, distance, has_origin, origin_name)
+    cost = _pricer(distance, has_origin)
+    start_place = _ORIGIN if origin_name is None else origin_name
+    back = [cost(seg.exit or (start_place if seg.at_origin else seg.location), return_to)
+            if return_to is not None else 0.0 for seg in segments]
+    inside = _carried_inside(segments, cost, _ORIGIN if origin_name is None else origin_name)
+    inside_unmoved = _carried_inside(segments, cost, _ORIGIN)
+    still = ({u for u, seg in enumerate(segments) if seg.at_origin and seg.exit is None}
+             if origin_name is not None else set())
     seg_lens = [len(ids) for ids in seg_ids]
     n = len(seg_lens)
 
-    INF = float("inf")
-    start: Tuple[Tuple[int, ...], int] = (tuple([0] * n), -1)
-    f = {start: 0.0}
+    INF = (float("inf"), 0, 0)
+    start = (tuple([0] * n), -1, False)
+    f = {start: (0.0, 0, 0)}
     parent: dict = {start: None}
 
     layer = [start]
     for _ in range(M):
         next_layer: dict = {}  # insertion-ordered set of states in layer + 1
         for state in layer:
-            k, last = state
-            cur_cost = f[state]
+            k, last, bit = state
+            cur_cost, preference, switches = f[state]
             holder = _gripper_holder(k, holding_after)
             here = seg_ids[last][k[last] - 1] if last >= 0 else -1
+            unmoved = here < 0 or (here in still and all(
+                k[d] == 0 or (k[d] == 1 and seg_ids[d][0] in still) for d in range(n)))
+            row = seed if unmoved else edge[here]
+            carried = inside_unmoved if unmoved else inside
             for c in range(n):
                 if k[c] == seg_lens[c]:
                     continue
@@ -369,35 +472,57 @@ def _optimal_schedule(
                     continue
                 if needs is not None and any(k[d] < m for d, m in needs[c][k[c]]):
                     continue
-                if here < 0:
-                    step = seed[u] + _TIEBREAK_EPSILON * c
-                else:
-                    step = edge[here][u] + (_TIEBREAK_EPSILON if c != last else 0.0)
-                nxt = (k[:c] + (k[c] + 1,) + k[c + 1:], c)
-                cand = cur_cost + step
+                step = row[u]
+                if navigation_overhead and 0 < row[u] < LARGE_M:
+                    step += navigation_overhead
+                if holder is not None:
+                    step += holding_penalty * row[u]
+                step += holding_penalty * (carried[u][holder is not None]
+                                           + segments[u].held_dwell_m[holder is not None])
+                next_bit = bit
+                if interleaved is not None and not bit:
+                    next_bit = any(0 < k[d] < seg_lens[d] for d in range(n) if d != c)
+                    if next_bit and not interleaved:
+                        continue
+                nxt = (k[:c] + (k[c] + 1,) + k[c + 1:], c, next_bit)
+                switched = int(last >= 0 and c != last)
+                # Preserve the historical issue-order/switch preference only on a cost tie.
+                cand = (cur_cost + step, preference + (c if last < 0 else switched),
+                        switches + switched)
                 if cand < f.get(nxt, INF):
                     f[nxt] = cand
                     parent[nxt] = state
                     next_layer[nxt] = None
         layer = list(next_layer)
+        if greedy and layer:
+            layer = [min(layer, key=f.__getitem__)]
 
     full = tuple(seg_lens)
-    best: Optional[Tuple[Tuple[int, ...], int]] = None
+    end_weight = 1.0 + holding_penalty * (_gripper_holder(full, holding_after) is not None)
+    best = None
     best_cost = INF
     for c in range(n):
-        cost = f.get((full, c), INF)
-        if cost < best_cost:
-            best_cost = cost
-            best = (full, c)
+        terminal = (full, c, bool(interleaved))
+        if terminal not in f or (greedy and terminal not in layer):
+            continue
+        ret = back[seg_ids[c][-1]]
+        total, *ties = f[terminal]
+        total = (total + end_weight * ret
+                 + (navigation_overhead if 0 < ret < LARGE_M else 0.0), *ties)
+        if total < best_cost:
+            best_cost = total
+            best = terminal
 
     if best is None:
+        if interleaved is not None:
+            raise NoInterleavingSchedule(f"no feasible schedule with interleaved={interleaved}")
         # Only when 2+ commands pick without ever releasing (a parse error).
         return _sequential_schedule(segments)
 
     schedule: List[int] = []
     state = best
     while state is not None and state[1] >= 0:
-        k, last = state
+        k, last, _ = state
         schedule.append(seg_ids[last][k[last] - 1])
         state = parent[state]
     schedule.reverse()
@@ -418,6 +543,16 @@ def merge(
     distance: Optional[DistanceFn] = None,
     dependencies: bool = True,
     room_of: Optional[RoomFn] = None,
+    origin_name: Optional[str] = None,
+    holding_penalty: float = 0.0,
+    *,
+    navigation_overhead: float = 0.0,
+    skill_durations_s: Optional[Mapping[str, float]] = None,
+    speed_m_s: float = 1.0,
+    initial_holder: Optional[int] = None,
+    greedy: bool = False,
+    interleaved: Optional[bool] = None,
+    return_to: Optional[str] = None,
 ) -> InterleavedPlan:
     """Merge N parsed commands into one interleaved plan.
 
@@ -433,24 +568,64 @@ def merge(
     ``dependencies=False`` disables cross-command conflict ordering.
     ``room_of`` maps a location to its room, so a room overlaps the places
     inside it; without it only identical names conflict.
+    ``origin_name`` names the robot's start; a ``go_to`` to it is inserted
+    before actions that precede a command's first ``go_to``, and it prices
+    the origin when ``origin`` is None. It is ignored if ``distance`` cannot
+    reach it.
+    ``holding_penalty`` (the paper's lambda) makes every metre driven while
+    holding an object cost ``1 + holding_penalty``; 0 minimises plain travel.
+    ``navigation_overhead`` adds a nonnegative distance-equivalent cost to
+    each reachable, positive-distance go_to hop in the command plan.
+    skill_durations_s models stationary skill time. An action changes possession
+    at completion. Multiply occupied seconds by speed_m_s to price them in metres.
+    initial_holder identifies a verified carry at the start of a residual plan.
+    greedy selects the cheapest eligible next step for the benchmark baseline.
+    interleaved requests the exact minimum with the paper's terminal bit fixed
+    to True or False. None uses the ordinary unrestricted objective.
+    ``return_to`` names the instruction point the robot drives back to after
+    the last action; that drive is priced like a hop. It is ignored if
+    ``distance`` cannot reach it.
     """
+    if not isfinite(speed_m_s) or speed_m_s <= 0:
+        raise ValueError("speed_m_s must be finite and positive")
+    dwell_m = {}
+    for kind, duration in (skill_durations_s or {}).items():
+        if not isfinite(duration) or duration < 0:
+            raise ValueError(f"invalid skill duration for {kind}")
+        dwell_m[kind] = duration * speed_m_s
+    if initial_holder is not None and not 0 <= initial_holder < len(commands):
+        raise ValueError("initial_holder must identify a command")
+    if not isfinite(navigation_overhead) or navigation_overhead < 0:
+        raise ValueError("navigation_overhead must be finite and nonnegative")
     if distance is None:
         loc_fn: Locator = locator if locator is not None else (lambda _: None)
         distance = _euclidean_distance(loc_fn, origin)
+    if origin_name is not None and not _reachable(origin_name, commands, distance, origin is not None):
+        origin_name = None
+    if return_to is not None and not _reachable(return_to, commands, distance, origin is not None):
+        return_to = None
+    if origin is None and origin_name is not None:
+        base = distance
 
-    if not commands:
-        return InterleavedPlan(actions=[], fallback=[])
+        def distance(a: Optional[str], b: str) -> Optional[float]:
+            return base(origin_name if a is None else a, b)
+    has_origin = origin is not None or origin_name is not None
+
+    if interleaved is not None and greedy:
+        raise ValueError("a fixed interleaving bit requires exact scheduling")
 
     flat_segments: List[_Segment] = []
     segments_per_cmd: List[List[_Segment]] = []
     for cmd_idx, command in enumerate(commands):
-        per_cmd = _decompose(cmd_idx, command)
-        _annotate_effects(per_cmd, command)
+        per_cmd = _decompose(cmd_idx, command, dwell_m)
+        _annotate_effects(per_cmd, command, start=origin_name)
         segments_per_cmd.append(per_cmd)
         flat_segments.extend(per_cmd)
 
     if not flat_segments:
-        return InterleavedPlan(actions=[], fallback=_build_fallback(commands))
+        if interleaved:
+            raise NoInterleavingSchedule("an empty batch cannot interleave")
+        return InterleavedPlan(actions=[], fallback=_build_fallback(commands, origin_name))
 
     # seg_ids[c][j] = flat index of command c's j-th segment.
     seg_ids: List[List[int]] = []
@@ -459,14 +634,20 @@ def merge(
         seg_ids.append(list(range(gi, gi + len(per_cmd))))
         gi += len(per_cmd)
 
-    holding_after = _build_holding_after(segments_per_cmd)
+    holding_after = _build_holding_after(segments_per_cmd, initial_holder)
     needs = (
         _build_needs(segments_per_cmd, _room_table(flat_segments, room_of))
         if dependencies
         else None
     )
 
-    if _state_count([len(ids) for ids in seg_ids]) > _STATE_CAP:
+    bit_states = 2 if interleaved else 1
+    above_cap = bit_states * _state_count([len(ids) for ids in seg_ids]) > _STATE_CAP
+    if above_cap:
+        if interleaved is not None:
+            raise ValueError("exact interleaving search exceeds the state bound")
+        if initial_holder is not None:
+            raise InfeasibleResidual("residual DP exceeds the state bound")
         schedule = _sequential_schedule(flat_segments)
     else:
         schedule = _optimal_schedule(
@@ -474,21 +655,80 @@ def merge(
             seg_ids,
             holding_after,
             distance,
-            origin is not None,
+            has_origin,
             needs,
+            origin_name,
+            holding_penalty,
+            navigation_overhead=navigation_overhead, greedy=greedy, interleaved=interleaved,
+            return_to=return_to,
         )
 
+    actions = _flatten(schedule, flat_segments, commands, origin_name)
+    if initial_holder is not None:
+        owner = initial_holder
+        for step in actions:
+            if step.requires_gripper:
+                if owner is not None:
+                    raise InfeasibleResidual("remaining pick requires an empty gripper")
+                owner = step.source_cmd
+            elif step.releases_gripper:
+                if owner != step.source_cmd:
+                    raise InfeasibleResidual("remaining release requires its original holder")
+                owner = None
+    fallback = [_collapse_redundant_go_tos(per) for per in _build_fallback(commands, origin_name)]
+
+    return InterleavedPlan(actions=actions, fallback=fallback, origin_name=origin_name)
+
+
+def replan_remaining(commands: Sequence[Sequence[PlanAction]], **options) -> List[PlanAction]:
+    """Solve residual commands with explicit entry drives, retaining source identities."""
+    raw = [SimpleNamespace(commands=[step.action for step in command]) for command in commands]
+    plan = merge(raw, **options)
+    result = []
+    for step in plan.actions:
+        if step.source_idx < 0:
+            result.append(step)
+            continue
+        original = commands[step.source_cmd][step.source_idx]
+        goals = tuple(goal for cmd, idx in step.navigation_goals
+                      for goal in commands[cmd][idx].navigation_goals)
+        result.append(replace(original, navigation_goals=goals))
+    return result
+
+
+def _reachable(origin_name: str, commands: Sequence[Any], distance: DistanceFn, has_pose: bool) -> bool:
+    """Whether ``distance`` can price a drive to ``origin_name``: from the robot's
+    pose if known, otherwise from the start to some place in the batch."""
+    if has_pose:
+        costs = [distance(None, origin_name)]
+    else:
+        places = {getattr(a, "location_to_go", None)
+                  for cmd in commands for a in getattr(cmd, "commands", [])}
+        costs = [distance(origin_name, p) for p in places if isinstance(p, str) and p != origin_name]
+    return any(d is not None and d < LARGE_M for d in costs)
+
+
+def _flatten(
+    schedule: Sequence[int],
+    segments: Sequence[_Segment],
+    commands: Sequence[Any],
+    origin_name: Optional[str],
+) -> List[PlanAction]:
+    """Segments -> PlanActions, inserting go_to(origin_name) and collapsing go_tos."""
     actions: List[PlanAction] = []
     for si in schedule:
-        seg = flat_segments[si]
+        seg = segments[si]
+        if seg.at_origin and origin_name is not None:
+            actions.append(_go_to_origin(origin_name, seg.cmd))
         for ai in seg.indices:
-            action = commands[seg.cmd].commands[ai]
-            actions.append(_to_plan_action(action, seg.cmd, ai))
-
-    actions = _collapse_redundant_go_tos(actions)
-    fallback = [_collapse_redundant_go_tos(per) for per in _build_fallback(commands)]
-
-    return InterleavedPlan(actions=actions, fallback=fallback)
+            command = commands[seg.cmd].commands
+            pa = _to_plan_action(command[ai], seg.cmd, ai)
+            if _kind(pa.action) == "go_to" and (
+                ai + 1 == len(command) or _kind(command[ai + 1]) == "go_to"
+            ):
+                pa.navigation_goals = ((seg.cmd, ai),)
+            actions.append(pa)
+    return _collapse_redundant_go_tos(actions, start=origin_name)
 
 
 def _to_plan_action(action: Any, cmd_idx: int, action_idx: int) -> PlanAction:
@@ -503,11 +743,19 @@ def _to_plan_action(action: Any, cmd_idx: int, action_idx: int) -> PlanAction:
     )
 
 
-def _build_fallback(commands: Sequence[Any]) -> List[List[PlanAction]]:
+def _go_to_origin(origin_name: str, cmd_idx: int) -> PlanAction:
+    """Inserted ``go_to`` back to the start; ``source_idx=-1`` marks it."""
+    return _to_plan_action(SimpleNamespace(action="go_to", location_to_go=origin_name), cmd_idx, -1)
+
+
+def _build_fallback(commands: Sequence[Any], origin_name: Optional[str] = None) -> List[List[PlanAction]]:
     out: List[List[PlanAction]] = []
     for cmd_idx, command in enumerate(commands):
         per_cmd: List[PlanAction] = []
-        for ai, action in enumerate(getattr(command, "commands", [])):
+        actions = list(getattr(command, "commands", []))
+        if origin_name is not None and actions and _kind(actions[0]) != "go_to":
+            per_cmd.append(_go_to_origin(origin_name, cmd_idx))
+        for ai, action in enumerate(actions):
             per_cmd.append(_to_plan_action(action, cmd_idx, ai))
         out.append(per_cmd)
     return out
@@ -515,16 +763,28 @@ def _build_fallback(commands: Sequence[Any]) -> List[List[PlanAction]]:
 
 def _collapse_redundant_go_tos(
     actions: Sequence[PlanAction],
+    start: Optional[str] = None,
 ) -> List[PlanAction]:
-    """Drop a leading ``go_to X`` whenever the previous action ended at X."""
-    last_loc: Optional[str] = None
+    """Drop a leading ``go_to X`` whenever the previous action ended at X
+    (``start`` is where the robot is before the first action)."""
+    last_loc: Optional[str] = start
+    last_drive = None
     out: List[PlanAction] = []
     for pa in actions:
+        if _kind(pa.action) in _ESCORT_DESTINATION:
+            last_loc = None  # the escort moved the robot
+            last_drive = None
         if _kind(pa.action) == "go_to":
             tgt = getattr(pa.action, "location_to_go", None)
             if tgt is not None and tgt == last_loc:
+                if pa.navigation_goals and last_drive is not None:
+                    prior = out[last_drive]
+                    out[last_drive] = replace(
+                        prior, navigation_goals=prior.navigation_goals + pa.navigation_goals
+                    )
                 continue
             if tgt is not None:
                 last_loc = tgt
+                last_drive = len(out)
         out.append(pa)
     return out
