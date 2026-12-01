@@ -52,7 +52,7 @@ For the hardware latency table, save the historical module from `git -C ../home2
 
 ### Spoken command to plan
 
-Have two speakers each read the same ten held-out triples in counterbalanced order. Include similar person names, two commands that request the same type of fact, and a multi-clause instruction whose first clause can be lost. Freeze the ASR model, parser model, prompt, map vocabulary and independently labeled goals before recording. Use the microphone, speech recognizer and command interpreter, then call the public planner and stop after recording its output. The GPSR node's `test_mode` goes on to dispatch skills, so use the individual services or offline audio replay for this experiment.
+Have two speakers each read the same ten held-out triples in counterbalanced order. Include similar person names, two commands that request the same type of fact, and a multi-clause instruction whose first clause can be lost. Freeze the ASR model, parser model, prompt, map vocabulary and independently labeled goals before recording. Run the GPSR node with `plan_only=true` and a fresh `trial_log_file`. This uses the live microphone, confirmation and parser and stops after planning and announcing the batch. Use offline audio replay for the same utterance when needed. The GPSR node's `test_mode` can dispatch skills. [Home2 experiment commands](../home2/task_manager/benchmarks/gpsr/README.md)
 
 For each utterance retain audio, reference text, transcript, parsed actions and arguments, merged order, and the timed plan announcement if enabled. Replay the reference transcript through the same parser and the reference actions through the same planner. Attribute the first semantic error to recognition, parsing, or merging. Report correct triples out of 20 speaker–batch trials, per-command counts, missing clauses, rephrasings, and median/p95 time from end of speech to plan availability. An observer can assess whether the spoken announcement matches the actual plan. The experiment supplies evidence for the speech, parsing and merging rows of the manuscript.
 
@@ -67,10 +67,10 @@ python3 -m sim.recovery_trials --out out/experiments/recovery
 
 The `home2/gpsrPaper` branch also contains the paper executor. The batch node defaults to `recovery_policy=skip-defer`. Set `skip-only` or `sequential-fallback` for paired comparisons and `replan_on_failure=true` for the residual-planning variant. It keeps successful facts by source command, reads fresh grasp feedback and checks the final TF pose against the instruction point. Missing or stale grasp readings prevent a new pick or release. Check the actual detector's polarity, update rate and placement on the parked robot.
 
-Build and source matched versions of `frida_interfaces`, `frida_constants`, `nav_main` and `task_manager` in the robot's ROS environment. GPSR named drives use the additional `/navigation/go_to_map_area_timed` service. Its request carries an absolute ROS-clock deadline, so the navigation and task-manager processes need the same time reference. With the ROS environment and generated BAML types available, the following checks exercise the adapter and Nav2 cancellation with doubles, without constructing a robot node or dispatching real actions.
+Build and source the matching Home2 task manager in the robot's ROS environment. GPSR named drives use the existing `/navigation/go_to_map_area` service. The task manager checks the remaining time before dispatch and excludes late returns from the on-time count. Use the following checks in the ROS environment with generated BAML types to exercise the GPSR adapter with doubles.
 
 ```sh
-python3 -m pytest -q ../home2/task_manager/test/test_gpsr_batch_adapter.py ../home2/navigation/packages/nav_main/test/test_timed_navigation.py
+python3 -m pytest -q ../home2/task_manager/test/test_gpsr_batch_adapter.py
 ```
 
 To check the entire port against the paper suite, run the following from the paper checkout with its Python dependencies installed. It uses the modules from the robot checkout for planning, execution, recovery and the optional endgame.
@@ -89,7 +89,7 @@ raise SystemExit(pytest.main(["-q", "tests"]))
 PY
 ```
 
-For live deadline validation, record the actual stop time of each subsystem as well as the tree's timeout. Test an outstanding named drive, an arm goal, a slow perception request and operator speech. The executor shares a 420 s budget through return. Synchronous backends differ in their support for preemption. A late result or a cancellation request alone cannot establish when a physical operation stopped.
+For live deadline validation, record the actual stop time of each subsystem as well as the tree's timeout. Test an outstanding named drive, an arm goal, a slow perception request and operator speech. The executor shares a 420 s budget through return. An outstanding synchronous call can outlive that budget. Use observed pose and physical stop times to score the trial.
 
 ## 2. Paired simulation and ablations
 
@@ -107,7 +107,53 @@ Use identical batch, layout, initial state and keyed fault draws across policies
 
 For the ablation table, change one factor per pair: cross-command dependencies, exit location of escorts, gripper capacity, map path versus Euclidean distance, navigation overhead κ, holding penalty λ, stationary holding time, and recovery versus restart. Include both classes of the interleaving bit alongside unrestricted planning and issued order. Implement missing ablations in the offline harness before including those rows. Run variants that relax gripper or location constraints only in simulation. Score the actual answer and physical goal independently of the planner's own cost. For the introductory history claim, replay the historical behavior on a labeled two-report batch and count wrong answers over a defined set of batches. If measuring history leakage, compare shared versus command-scoped history with the plan held fixed.
 
-## 3. Moving robot
+## 3. TEST WITH REAL ROBOT
+
+### First test with one GPSR batch
+
+Run the same three commands in issued order and merged order. The two dinner-table tasks share a stop, so we can see whether merging saves a trip while still getting all three goals right.
+
+1. **Set up.** Put a cup and a bowl on the dinner table and one apple on the coffee table. Start the robot at the instruction point with an empty gripper and have the operator wait there for both answers and the cup.
+2. **Run twice.** Save the actions below as `triple.json` and load it with `parsed_batch_file`. Run with `batch_order=issued`, reset the robot and props, then run with `batch_order=merged`. Use `recovery_policy=skip-only` and a fresh `trial_log_file` for each run. [Home2 replay command](../home2/task_manager/benchmarks/gpsr/README.md#replay-a-parsed-batch)
+3. **Score both runs.** Check for the answers **two dishes** and **one fruit**, and verify that the operator gets the cup. The dish count is taken before picking up the cup. Record correct goals out of three, total seconds and meters including return, and whether the robot returned within 420 s. Check whether the merged run visited the dinner table once.
+
+**Generated commands in issue order**
+
+1. Tell me how many dishes there are on the dinner table.
+2. Tell me how many fruits there are on the coffee table.
+3. Give me a cup from the dinner table.
+
+Generated with [CommandGenerator](../CommandGenerator) (`fa8b9ad`, seed `20261128`), using the two table names from the [Home2 lab map](../home2/navigation/packages/map_context/maps/areas/areas_lab_20_nov.json). Check that both tables are available on the loaded map.
+
+<details>
+<summary>Parsed actions to save as triple.json</summary>
+
+```json
+[
+  [
+    {"action": "go_to", "location_to_go": "dinner table"},
+    {"action": "count", "target_to_count": "dishes"},
+    {"action": "go_to", "location_to_go": "start_location"},
+    {"action": "say_with_context", "user_instruction": "Tell me how many dishes there are on the dinner table", "previous_command_info": ["count"]}
+  ],
+  [
+    {"action": "go_to", "location_to_go": "coffee table"},
+    {"action": "count", "target_to_count": "fruits"},
+    {"action": "go_to", "location_to_go": "start_location"},
+    {"action": "say_with_context", "user_instruction": "Tell me how many fruits there are on the coffee table", "previous_command_info": ["count"]}
+  ],
+  [
+    {"action": "go_to", "location_to_go": "dinner table"},
+    {"action": "pick_object", "object_to_pick": "cup"},
+    {"action": "go_to", "location_to_go": "start_location"},
+    {"action": "give_object"}
+  ]
+]
+```
+
+</details>
+
+This pair is a quick check. The ordering pilot below expands it to 24 runs. For a hardware recovery claim, also test whether revisiting a briefly hidden target recovers a goal and still lets the robot return on time. Use fresh spoken triples if reporting speech-to-execution performance.
 
 ### Calibrate on separate runs
 
@@ -117,7 +163,7 @@ The robot planner requests Nav2 path lengths when `use_nav_paths=true` and the q
 
 ### Does merging save motion while preserving goals?
 
-Start with six distinct triples, two policies and two resets per policy (24 runs). Include a shared stop, a wall detour, an escort ending in a different room, an object move followed by a count, two reports with different ground truth, and a low-overlap batch with little opportunity to save motion. Use identical **parsed** triples, start poses, object placements and person scripts in each pair. Counterbalance which policy runs first. Both methods receive the whole batch and use the same skill handlers, recovery policy and final return. Build the back-to-back baseline by flattening the original commands in issue order with equivalent redundant-drive handling. In the robot node, `interleave_enabled=false` changes command intake to one-by-one. In the paper merger, `interleaved=False` can reorder whole commands. Neither switch implements this paired baseline.
+Start with six distinct triples, two policies and two resets per policy (24 runs). Include a shared stop, a wall detour, an escort ending in a different room, an object move followed by a count, two reports with different ground truth, and a low-overlap batch with little opportunity to save motion. Use identical **parsed** triples, start poses, object placements and person scripts in each pair. Counterbalance which policy runs first. Load the triple with `parsed_batch_file`. Use `batch_order=merged` and `batch_order=issued` with the same recovery policy and a distinct `trial_log_file` for each run. Both modes use the same skill handlers and final return. The issued baseline flattens the original commands in issue order and removes redundant drives. [Home2 experiment commands](../home2/task_manager/benchmarks/gpsr/README.md)
 
 For every run, score correct goals out of three and arrival at the instruction point within the common budget. Also report elapsed seconds, meters from the measured trajectory, occupied-gripper seconds, report correctness, unauthorized gripper transitions and wrong-location actions. Compare travel/time savings among equal-outcome pairs and show the outcomes of **all** pairs, including failures. Plot both trajectories and a command-colored action timeline for one prespecified batch. Mark pick, release, report and return.
 

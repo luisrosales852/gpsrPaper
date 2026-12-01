@@ -10,7 +10,13 @@ import py_trees
 
 from gpsr_merger.leaf_behaviours import _dispatch, _resolve_method, fallback_order
 from gpsr_merger.merger import (
-    InfeasibleResidual, PlanAction, RoomFn, _action_effects, _kind, _norm_location, _places_overlap,
+    InfeasibleResidual,
+    PlanAction,
+    RoomFn,
+    _action_effects,
+    _kind,
+    _norm_location,
+    _places_overlap,
 )
 from gpsr_merger.status import Status
 from gpsr_merger.timeouts import timeout_for
@@ -36,6 +42,7 @@ class ExecutionHooks:
     prices the supplied sequence from the current pose and includes return.
     estimate_deferred(()) prices return alone. Use None for an unknown cost.
     """
+
     clock: Callable[[], float] = monotonic
     deadline: Optional[float] = None
     set_action_deadline: Optional[Callable[[Optional[float]], None]] = None
@@ -46,7 +53,10 @@ class ExecutionHooks:
     failure_report_s: float = 0.0
     on_phase: Optional[Callable[[str], None]] = None
     room_of: Optional[RoomFn] = None
-    replan: Optional[Callable[[Sequence[Sequence[PlanAction]], Optional[int]], Sequence[PlanAction]]] = None
+    replan: Optional[
+        Callable[[Sequence[Sequence[PlanAction]], Optional[int]], Sequence[PlanAction]]
+    ] = None
+    verify_gripper: Optional[Callable[[GripperState, float], bool]] = None
 
 
 OK = Status.EXECUTION_SUCCESS
@@ -62,8 +72,15 @@ def _key(pa):
 
 
 def _goto(place, cmd):
-    return PlanAction(SimpleNamespace(action="go_to", location_to_go=place),
-                      cmd, -1, place, False, False, purpose="revisit")
+    return PlanAction(
+        SimpleNamespace(action="go_to", location_to_go=place),
+        cmd,
+        -1,
+        place,
+        False,
+        False,
+        purpose="revisit",
+    )
 
 
 @dataclass
@@ -119,8 +136,11 @@ class _CommandRequirements:
                 pick = None
 
         for i, pa in enumerate(command):
-            if (_kind(pa.action) == "go_to" and pa.source_idx >= 0
-                    and (i + 1 == len(command) or _kind(command[i + 1].action) == "go_to")):
+            if (
+                _kind(pa.action) == "go_to"
+                and pa.source_idx >= 0
+                and (i + 1 == len(command) or _kind(command[i + 1].action) == "go_to")
+            ):
                 self.nav_goals.add(_key(pa))
 
 
@@ -149,16 +169,30 @@ class _Phase(py_trees.behaviour.Behaviour):
         try:
             next(self._steps)
         except StopIteration as end:
-            return (py_trees.common.Status.FAILURE if end.value is False
-                    else py_trees.common.Status.SUCCESS)
+            return (
+                py_trees.common.Status.FAILURE
+                if end.value is False
+                else py_trees.common.Status.SUCCESS
+            )
         return py_trees.common.Status.RUNNING
 
 
 class ExecutionTree(py_trees.composites.Sequence):
     """Run the merged order, resolve failures, and return on one clock."""
 
-    def __init__(self, plan, handlers, on_complete, retry_count, budget,
-                 on_fallback, is_completed, on_start, policy, hooks):
+    def __init__(
+        self,
+        plan,
+        handlers,
+        on_complete,
+        retry_count,
+        budget,
+        on_fallback,
+        is_completed,
+        on_start,
+        policy,
+        hooks,
+    ):
         super().__init__(name=f"gpsr_root ({policy.value})", memory=True)
         self._plan = plan
         self._handlers = handlers
@@ -176,20 +210,30 @@ class ExecutionTree(py_trees.composites.Sequence):
             by_cmd = {}
             for pa in plan.actions:
                 by_cmd.setdefault(pa.source_cmd, []).append(pa)
-            commands = [sorted(actions, key=lambda pa: pa.source_idx)
-                        for actions in by_cmd.values()]
+            commands = [
+                sorted(actions, key=lambda pa: pa.source_idx) for actions in by_cmd.values()
+            ]
         start = plan.origin_name
         if start is None:
-            start = next((pa.action.location_to_go for cmd in commands for pa in cmd
-                          if pa.source_idx == -1 and _kind(pa.action) == "go_to"), None)
+            start = next(
+                (
+                    pa.action.location_to_go
+                    for cmd in commands
+                    for pa in cmd
+                    if pa.source_idx == -1 and _kind(pa.action) == "go_to"
+                ),
+                None,
+            )
         self._requirements = _CommandRequirements(commands, start)
-        self.add_children([
-            _Phase("interleaved", self._interleaved),
-            _Phase("sequential_fallback", self._fallback),
-            _Phase("defer_information", self._defer_information),
-            _Phase("return", self._return),
-            _Phase("report_failures", self._report_failures),
-        ])
+        self.add_children(
+            [
+                _Phase("interleaved", self._interleaved),
+                _Phase("sequential_fallback", self._fallback),
+                _Phase("defer_information", self._defer_information),
+                _Phase("return", self._return),
+                _Phase("report_failures", self._report_failures),
+            ]
+        )
 
     def initialise(self):
         self.deadline = self.hooks.deadline
@@ -202,8 +246,11 @@ class ExecutionTree(py_trees.composites.Sequence):
         self.skipped = {}
         self._writes = []
         self._place = _norm_location(self._requirements.start)
-        self._gripper = (GripperState.EMPTY if self.policy == RecoveryPolicy.SEQUENTIAL_FALLBACK
-                         else GripperState.UNCERTAIN)
+        self._gripper = (
+            GripperState.EMPTY
+            if self.policy == RecoveryPolicy.SEQUENTIAL_FALLBACK
+            else GripperState.UNCERTAIN
+        )
         self._holder = None
         self.returned = None
         self._finished = False
@@ -235,7 +282,9 @@ class ExecutionTree(py_trees.composites.Sequence):
         if pa.requires_gripper and gripper != GripperState.EMPTY:
             return "gripper is occupied or uncertain"
         if pa.releases_gripper and (
-            gripper != GripperState.OCCUPIED or not needs or not needs.pick
+            gripper != GripperState.OCCUPIED
+            or not needs
+            or not needs.pick
             or self._holder != _key(needs.pick)
         ):
             return "no verified object for this release"
@@ -271,11 +320,22 @@ class ExecutionTree(py_trees.composites.Sequence):
         verify_success = None
         if self.hooks.gripper_state and (pa.requires_gripper or pa.releases_gripper):
             expected = GripperState.OCCUPIED if pa.requires_gripper else GripperState.EMPTY
-            verify_success = lambda: self._gripper_state() == expected
+
+            def verify_success():
+                if self.hooks.verify_gripper is not None:
+                    return self.hooks.verify_gripper(expected, limit)
+                return self._gripper_state() == expected
+
         try:
-            status = _dispatch(pa, method, self._on_complete, self.logger, self._on_start,
-                               is_late=lambda: self.hooks.clock() > limit,
-                               verify_success=verify_success)
+            status = _dispatch(
+                pa,
+                method,
+                self._on_complete,
+                self.logger,
+                self._on_start,
+                is_late=lambda: self.hooks.clock() > limit,
+                verify_success=verify_success,
+            )
         finally:
             if self.hooks.set_action_deadline:
                 self.hooks.set_action_deadline(None)
@@ -307,8 +367,10 @@ class ExecutionTree(py_trees.composites.Sequence):
         # A failed release can strand an object. Keep independent information
         # work in the residual optimization even when no pick is possible.
         stranded = self._holder is not None and not any(
-            pa.releases_gripper and (pick := self._requirements.by_action[_key(pa)].pick)
-            and _key(pick) == self._holder and _key(pa) not in blocked
+            pa.releases_gripper
+            and (pick := self._requirements.by_action[_key(pa)].pick)
+            and _key(pick) == self._holder
+            and _key(pa) not in blocked
             for pa in tail
         )
         for pa in tail:
@@ -323,16 +385,25 @@ class ExecutionTree(py_trees.composites.Sequence):
                 if not goals and key in self._requirements.nav_goals:
                     goals = (key,)
                 for owner, idx in goals:
-                    remaining[owner].append(replace(pa, source_cmd=owner, source_idx=idx,
-                                                    navigation_goals=((owner, idx),)))
+                    remaining[owner].append(
+                        replace(
+                            pa, source_cmd=owner, source_idx=idx, navigation_goals=((owner, idx),)
+                        )
+                    )
                     places[owner] = pa.location
                 continue
             needs = self._requirements.by_action[key]
-            if (key in blocked or (stranded and (pa.requires_gripper or pa.releases_gripper))
-                    or _norm_location(needs.place) in self.unreachable
-                    or any(_key(dep) in blocked for dep in needs.dependencies)
-                    or (needs.navigation and _key(needs.navigation) in blocked
-                        and _kind(needs.navigation.action) in ESCORT)):
+            if (
+                key in blocked
+                or (stranded and (pa.requires_gripper or pa.releases_gripper))
+                or _norm_location(needs.place) in self.unreachable
+                or any(_key(dep) in blocked for dep in needs.dependencies)
+                or (
+                    needs.navigation
+                    and _key(needs.navigation) in blocked
+                    and _kind(needs.navigation.action) in ESCORT
+                )
+            ):
                 self.skipped[key] = "unavailable after failure"
                 blocked.add(key)
                 continue
@@ -359,14 +430,17 @@ class ExecutionTree(py_trees.composites.Sequence):
                 if _norm_location(pa.location) in self.unreachable:
                     self.skipped[_key(pa)] = "destination unreachable"
                     continue
-                if (resume or (not sequential and (self.failures or self.skipped))) and not self._nav_needed(
-                    pa, actions[i + 1:], resume
-                ):
+                if (
+                    resume or (not sequential and (self.failures or self.skipped))
+                ) and not self._nav_needed(pa, actions[i + 1 :], resume):
                     self.skipped[_key(pa)] = "no pending work at destination"
                     continue
             else:
-                if resume and self._done(pa) and (self._is_completed or pa.requires_gripper
-                                                  or pa.releases_gripper):
+                if (
+                    resume
+                    and self._done(pa)
+                    and (self._is_completed or pa.requires_gripper or pa.releases_gripper)
+                ):
                     continue
                 reason = self._skip_reason(pa)
                 if reason:
@@ -388,22 +462,32 @@ class ExecutionTree(py_trees.composites.Sequence):
             if status == OK:
                 continue
             self.failures.append(RecoveryFailure(pa, status, self._phase, len(self._writes)))
-            if (not sequential and not resume and self.hooks.replan
-                    and self._plan.fallback and self._remaining() > 0):
+            if (
+                not sequential
+                and not resume
+                and self.hooks.replan
+                and self._plan.fallback
+                and self._remaining() > 0
+            ):
                 if kind == "go_to":
                     self.unreachable.add(_norm_location(pa.location))
                 state = self._gripper_state()
                 if state == GripperState.EMPTY or (state == GripperState.OCCUPIED and self._holder):
                     holder = self._holder[0] if state == GripperState.OCCUPIED else None
-                    pending = self._remaining_commands(actions[i + 1:])
+                    pending = self._remaining_commands(actions[i + 1 :])
                     try:
                         revised = self.hooks.replan(pending, holder)
                     except InfeasibleResidual:
                         # Existing dependency and gripper guards still apply to the original tail.
                         continue
-                    self.replans.append({"after": _key(pa), "holder": holder,
-                                         "remaining_s": self._remaining(),
-                                         "order": [_key(step) for step in revised]})
+                    self.replans.append(
+                        {
+                            "after": _key(pa),
+                            "holder": holder,
+                            "remaining_s": self._remaining(),
+                            "order": [_key(step) for step in revised],
+                        }
+                    )
                     return (yield from self._run_order(revised))
             if not resume and (sequential or kind == "go_to"):
                 return False
@@ -419,8 +503,13 @@ class ExecutionTree(py_trees.composites.Sequence):
         pa = failure.action
         key = _key(pa)
         needs = self._requirements.by_action.get(key)
-        if (_kind(pa.action) not in REVISITABLE or not needs or not needs.place
-                or needs.pick or (needs.navigation and _kind(needs.navigation.action) != "go_to")):
+        if (
+            _kind(pa.action) not in REVISITABLE
+            or not needs
+            or not needs.place
+            or needs.pick
+            or (needs.navigation and _kind(needs.navigation.action) != "go_to")
+        ):
             return None
 
         actions = [pa]
@@ -429,7 +518,9 @@ class ExecutionTree(py_trees.composites.Sequence):
             if not target or not self._done(target):
                 return None
             target_needs = self._requirements.by_action[_key(target)]
-            if target_needs.pick or _norm_location(target_needs.place) != _norm_location(needs.place):
+            if target_needs.pick or _norm_location(target_needs.place) != _norm_location(
+                needs.place
+            ):
                 return None
             actions.insert(0, replace(target, purpose="reacquire"))
 
@@ -454,9 +545,11 @@ class ExecutionTree(py_trees.composites.Sequence):
             else:
                 return None
         restored = {_key(action) for action in actions}
-        if any(not self._done(dep) and _key(dep) not in restored
-               for report in reports.values()
-               for dep in self._requirements.by_action[_key(report)].dependencies):
+        if any(
+            not self._done(dep) and _key(dep) not in restored
+            for report in reports.values()
+            for dep in self._requirements.by_action[_key(report)].dependencies
+        ):
             return None
 
         # A successful reacquisition supplies fresh attention to the next
@@ -466,15 +559,21 @@ class ExecutionTree(py_trees.composites.Sequence):
         for action in actions:
             a_needs = self._requirements.by_action[_key(action)]
             reads, writes, _ = _action_effects(action.action, _norm_location(a_needs.place))
-            if any(r[0] == w[0] and self._overlap(r[1], w[1])
-                   for r in reads - restored_writes for w in self._writes[failure.write_index:]):
+            if any(
+                r[0] == w[0] and self._overlap(r[1], w[1])
+                for r in reads - restored_writes
+                for w in self._writes[failure.write_index :]
+            ):
                 return None
             restored_writes.update(writes)
 
         steps = [_goto(needs.place, pa.source_cmd)]
-        steps.extend(replace(a, purpose="deferred")
-                     if a.purpose == "plan" and (reports or i < len(actions) - 1) else a
-                     for i, a in enumerate(actions))
+        steps.extend(
+            replace(a, purpose="deferred")
+            if a.purpose == "plan" and (reports or i < len(actions) - 1)
+            else a
+            for i, a in enumerate(actions)
+        )
         place = needs.place
         for report in sorted(reports.values(), key=lambda p: p.source_idx):
             report_place = self._requirements.by_action[_key(report)].place
@@ -511,8 +610,11 @@ class ExecutionTree(py_trees.composites.Sequence):
             self._set_phase("deferred")
             for failure in self._pending_information:
                 steps = self._restoration(failure)
-                if steps is not None and any(_norm_location(step.location) in self.unreachable
-                                             for step in steps if _kind(step.action) == "go_to"):
+                if steps is not None and any(
+                    _norm_location(step.location) in self.unreachable
+                    for step in steps
+                    if _kind(step.action) == "go_to"
+                ):
                     steps = None
                 if steps is None:
                     failure.deferred = "ineligible"
@@ -535,9 +637,12 @@ class ExecutionTree(py_trees.composites.Sequence):
             for failure in self._pending_information:
                 unresolved = not self._done(failure.action) or failure.deferred == "failed"
                 if unresolved and self._fits((), self.hooks.failure_report_s):
-                    failure.reported = self.hooks.report_failure(
-                        failure.action, failure.recovery_status or failure.status, self.deadline
-                    ) and self._remaining() >= 0
+                    failure.reported = (
+                        self.hooks.report_failure(
+                            failure.action, failure.recovery_status or failure.status, self.deadline
+                        )
+                        and self._remaining() >= 0
+                    )
                     yield
         return self._finished
 
@@ -560,7 +665,8 @@ class ExecutionTree(py_trees.composites.Sequence):
         if self.hooks.return_to_start:
             self._set_phase("return")
             self.returned = (
-                self._remaining() >= 0 and self.hooks.return_to_start(self.deadline)
+                self._remaining() >= 0
+                and self.hooks.return_to_start(self.deadline)
                 and self._remaining() >= 0
             )
             self._finished = self._finished and self.returned

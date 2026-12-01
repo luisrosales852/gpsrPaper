@@ -103,13 +103,20 @@ def _plan(world, commands, origin, args):
                     setattr(action, field, world.canonical_site(name))
     distance = merger_distance(world, planning_router(world), origin)
     origin_name = start_name(world, origin)
+    planner_options = {}
+    if getattr(args, "planner_euclidean", False):
+        planner_options["locator"] = world.locator
+    else:
+        planner_options["distance"] = distance
+    if not getattr(args, "planner_dependencies", True):
+        planner_options["dependencies"] = False
     plan = merge(
-        commands, origin=origin, distance=distance, room_of=world.room_of,
+        commands, origin=origin, room_of=world.room_of,
         origin_name=origin_name, holding_penalty=getattr(args, "holding_penalty", 0.0),
         navigation_overhead=getattr(args, "navigation_overhead", 0.0),
         skill_durations_s=None if getattr(args, "travel_exposure_only", False) else DURATION,
         speed_m_s=LIN_SPEED, greedy=getattr(args, "greedy", False),
-        interleaved=getattr(args, "interleaved", None),
+        interleaved=getattr(args, "interleaved", None), **planner_options,
     )
     return plan, distance, origin_name
 

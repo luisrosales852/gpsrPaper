@@ -69,8 +69,11 @@ def _dispatch(
                 status = parsed_status
     if is_late is not None and is_late():
         status, result = Status.TIMEOUT, None
-    elif status == Status.EXECUTION_SUCCESS and verify_success is not None and not verify_success():
-        status, result = Status.EXECUTION_ERROR, None
+    elif status == Status.EXECUTION_SUCCESS and verify_success is not None:
+        if not verify_success():
+            status, result = Status.EXECUTION_ERROR, None
+        if is_late is not None and is_late():
+            status, result = Status.TIMEOUT, None
     if on_complete is not None:
         try:
             on_complete(plan_action, status, result)
@@ -102,8 +105,11 @@ def fallback_order(
                 holder = c
     if holder is None:
         return order
-    pickers = [c for c in order if c != holder
-               and any(pa.requires_gripper and not is_completed(pa) for pa in fallback[c])]
+    pickers = [
+        c
+        for c in order
+        if c != holder and any(pa.requires_gripper and not is_completed(pa) for pa in fallback[c])
+    ]
     if pickers and pickers[0] < holder:
         order.remove(holder)
         order.insert(order.index(pickers[0]), holder)

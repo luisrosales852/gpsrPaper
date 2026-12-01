@@ -1,0 +1,1583 @@
+[
+  {
+    "name": "person-attention",
+    "fixture": {
+      "commands": [
+        [
+          {
+            "action": "go_to",
+            "location_to_go": "couch"
+          },
+          {
+            "action": "find_person_by_name",
+            "name": "Angel"
+          },
+          {
+            "action": "go_to",
+            "location_to_go": "side_table"
+          },
+          {
+            "action": "get_person_info",
+            "info_type": "pose"
+          }
+        ],
+        [
+          {
+            "action": "go_to",
+            "location_to_go": "living_room"
+          },
+          {
+            "action": "find_person_by_name",
+            "name": "Tom"
+          }
+        ]
+      ],
+      "coords": {
+        "couch": [
+          0,
+          0
+        ],
+        "living_room": [
+          1,
+          0
+        ],
+        "side_table": [
+          2,
+          0
+        ]
+      },
+      "origin": [
+        0,
+        0
+      ]
+    },
+    "variants": {
+      "historical-92800e8a2": {
+        "checked": false,
+        "merge_options": [
+          "locator",
+          "origin"
+        ],
+        "merged": [
+          {
+            "command": 0,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "couch"
+            }
+          },
+          {
+            "command": 0,
+            "index": 1,
+            "arguments": {
+              "action": "find_person_by_name",
+              "name": "Angel"
+            }
+          },
+          {
+            "command": 1,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "living_room"
+            }
+          },
+          {
+            "command": 1,
+            "index": 1,
+            "arguments": {
+              "action": "find_person_by_name",
+              "name": "Tom"
+            }
+          },
+          {
+            "command": 0,
+            "index": 2,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "side_table"
+            }
+          },
+          {
+            "command": 0,
+            "index": 3,
+            "arguments": {
+              "action": "get_person_info",
+              "info_type": "pose"
+            }
+          }
+        ],
+        "fallback": [
+          [
+            {
+              "command": 0,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "couch"
+              }
+            },
+            {
+              "command": 0,
+              "index": 1,
+              "arguments": {
+                "action": "find_person_by_name",
+                "name": "Angel"
+              }
+            },
+            {
+              "command": 0,
+              "index": 2,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "side_table"
+              }
+            },
+            {
+              "command": 0,
+              "index": 3,
+              "arguments": {
+                "action": "get_person_info",
+                "info_type": "pose"
+              }
+            }
+          ],
+          [
+            {
+              "command": 1,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "living_room"
+              }
+            },
+            {
+              "command": 1,
+              "index": 1,
+              "arguments": {
+                "action": "find_person_by_name",
+                "name": "Tom"
+              }
+            }
+          ]
+        ]
+      },
+      "home2-c5728e606": {
+        "checked": true,
+        "merge_options": [
+          "locator",
+          "origin"
+        ],
+        "merged": [
+          {
+            "command": 0,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "couch"
+            }
+          },
+          {
+            "command": 0,
+            "index": 1,
+            "arguments": {
+              "action": "find_person_by_name",
+              "name": "Angel"
+            }
+          },
+          {
+            "command": 0,
+            "index": 2,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "side_table"
+            }
+          },
+          {
+            "command": 0,
+            "index": 3,
+            "arguments": {
+              "action": "get_person_info",
+              "info_type": "pose"
+            }
+          },
+          {
+            "command": 1,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "living_room"
+            }
+          },
+          {
+            "command": 1,
+            "index": 1,
+            "arguments": {
+              "action": "find_person_by_name",
+              "name": "Tom"
+            }
+          }
+        ],
+        "fallback": [
+          [
+            {
+              "command": 0,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "couch"
+              }
+            },
+            {
+              "command": 0,
+              "index": 1,
+              "arguments": {
+                "action": "find_person_by_name",
+                "name": "Angel"
+              }
+            },
+            {
+              "command": 0,
+              "index": 2,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "side_table"
+              }
+            },
+            {
+              "command": 0,
+              "index": 3,
+              "arguments": {
+                "action": "get_person_info",
+                "info_type": "pose"
+              }
+            }
+          ],
+          [
+            {
+              "command": 1,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "living_room"
+              }
+            },
+            {
+              "command": 1,
+              "index": 1,
+              "arguments": {
+                "action": "find_person_by_name",
+                "name": "Tom"
+              }
+            }
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "name": "shared_start_first_command_goto_protected",
+    "fixture": {
+      "name": "shared_start_first_command_goto_protected",
+      "commands": [
+        [
+          {
+            "action": "go_to",
+            "location_to_go": "chairs"
+          },
+          {
+            "action": "find_person",
+            "attribute_value": "black blouse"
+          },
+          {
+            "action": "guide_person_to",
+            "destination_room": "bathroom"
+          }
+        ],
+        [
+          {
+            "action": "go_to",
+            "location_to_go": "chairs"
+          },
+          {
+            "action": "count",
+            "target_to_count": "cups"
+          }
+        ]
+      ],
+      "coords": {
+        "chairs": [
+          10,
+          0
+        ],
+        "bathroom": [
+          50,
+          50
+        ]
+      },
+      "origin": [
+        9,
+        0
+      ],
+      "expect": {
+        "non_goto_preserved": true,
+        "location_visit_counts": {
+          "chairs": 2
+        },
+        "first_go_to_source_cmd": 0,
+        "go_to_source_cmds": [
+          0,
+          1
+        ]
+      }
+    },
+    "variants": {
+      "historical-92800e8a2": {
+        "checked": false,
+        "merge_options": [
+          "locator",
+          "origin"
+        ],
+        "merged": [
+          {
+            "command": 0,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "chairs"
+            }
+          },
+          {
+            "command": 0,
+            "index": 1,
+            "arguments": {
+              "action": "find_person",
+              "attribute_value": "black blouse"
+            }
+          },
+          {
+            "command": 0,
+            "index": 2,
+            "arguments": {
+              "action": "guide_person_to",
+              "destination_room": "bathroom"
+            }
+          },
+          {
+            "command": 1,
+            "index": 1,
+            "arguments": {
+              "action": "count",
+              "target_to_count": "cups"
+            }
+          }
+        ],
+        "fallback": [
+          [
+            {
+              "command": 0,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "chairs"
+              }
+            },
+            {
+              "command": 0,
+              "index": 1,
+              "arguments": {
+                "action": "find_person",
+                "attribute_value": "black blouse"
+              }
+            },
+            {
+              "command": 0,
+              "index": 2,
+              "arguments": {
+                "action": "guide_person_to",
+                "destination_room": "bathroom"
+              }
+            }
+          ],
+          [
+            {
+              "command": 1,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "chairs"
+              }
+            },
+            {
+              "command": 1,
+              "index": 1,
+              "arguments": {
+                "action": "count",
+                "target_to_count": "cups"
+              }
+            }
+          ]
+        ]
+      },
+      "home2-c5728e606": {
+        "checked": true,
+        "merge_options": [
+          "locator",
+          "origin"
+        ],
+        "merged": [
+          {
+            "command": 0,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "chairs"
+            }
+          },
+          {
+            "command": 0,
+            "index": 1,
+            "arguments": {
+              "action": "find_person",
+              "attribute_value": "black blouse"
+            }
+          },
+          {
+            "command": 0,
+            "index": 2,
+            "arguments": {
+              "action": "guide_person_to",
+              "destination_room": "bathroom"
+            }
+          },
+          {
+            "command": 1,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "chairs"
+            }
+          },
+          {
+            "command": 1,
+            "index": 1,
+            "arguments": {
+              "action": "count",
+              "target_to_count": "cups"
+            }
+          }
+        ],
+        "fallback": [
+          [
+            {
+              "command": 0,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "chairs"
+              }
+            },
+            {
+              "command": 0,
+              "index": 1,
+              "arguments": {
+                "action": "find_person",
+                "attribute_value": "black blouse"
+              }
+            },
+            {
+              "command": 0,
+              "index": 2,
+              "arguments": {
+                "action": "guide_person_to",
+                "destination_room": "bathroom"
+              }
+            }
+          ],
+          [
+            {
+              "command": 1,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "chairs"
+              }
+            },
+            {
+              "command": 1,
+              "index": 1,
+              "arguments": {
+                "action": "count",
+                "target_to_count": "cups"
+              }
+            }
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "name": "fixture-pick-room-count",
+    "fixture": {
+      "commands": [
+        [
+          {
+            "action": "go_to",
+            "location_to_go": "counter"
+          },
+          {
+            "action": "pick_object",
+            "object_to_pick": "cup"
+          },
+          {
+            "action": "go_to",
+            "location_to_go": "dishwasher"
+          },
+          {
+            "action": "place_object"
+          }
+        ],
+        [
+          {
+            "action": "go_to",
+            "location_to_go": "kitchen"
+          },
+          {
+            "action": "count",
+            "target_to_count": "cups"
+          }
+        ]
+      ],
+      "coords": {
+        "counter": [
+          5,
+          0
+        ],
+        "kitchen": [
+          1,
+          0
+        ],
+        "dishwasher": [
+          5,
+          1
+        ]
+      },
+      "rooms": {
+        "counter": "kitchen",
+        "dishwasher": "kitchen"
+      },
+      "origin": [
+        0,
+        0
+      ]
+    },
+    "variants": {
+      "historical-92800e8a2": {
+        "checked": false,
+        "merge_options": [
+          "locator",
+          "origin"
+        ],
+        "merged": [
+          {
+            "command": 1,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "kitchen"
+            }
+          },
+          {
+            "command": 1,
+            "index": 1,
+            "arguments": {
+              "action": "count",
+              "target_to_count": "cups"
+            }
+          },
+          {
+            "command": 0,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "counter"
+            }
+          },
+          {
+            "command": 0,
+            "index": 1,
+            "arguments": {
+              "action": "pick_object",
+              "object_to_pick": "cup"
+            }
+          },
+          {
+            "command": 0,
+            "index": 2,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "dishwasher"
+            }
+          },
+          {
+            "command": 0,
+            "index": 3,
+            "arguments": {
+              "action": "place_object"
+            }
+          }
+        ],
+        "fallback": [
+          [
+            {
+              "command": 0,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "counter"
+              }
+            },
+            {
+              "command": 0,
+              "index": 1,
+              "arguments": {
+                "action": "pick_object",
+                "object_to_pick": "cup"
+              }
+            },
+            {
+              "command": 0,
+              "index": 2,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "dishwasher"
+              }
+            },
+            {
+              "command": 0,
+              "index": 3,
+              "arguments": {
+                "action": "place_object"
+              }
+            }
+          ],
+          [
+            {
+              "command": 1,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "kitchen"
+              }
+            },
+            {
+              "command": 1,
+              "index": 1,
+              "arguments": {
+                "action": "count",
+                "target_to_count": "cups"
+              }
+            }
+          ]
+        ]
+      },
+      "home2-c5728e606": {
+        "checked": true,
+        "merge_options": [
+          "locator",
+          "origin",
+          "room_of"
+        ],
+        "merged": [
+          {
+            "command": 0,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "counter"
+            }
+          },
+          {
+            "command": 0,
+            "index": 1,
+            "arguments": {
+              "action": "pick_object",
+              "object_to_pick": "cup"
+            }
+          },
+          {
+            "command": 0,
+            "index": 2,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "dishwasher"
+            }
+          },
+          {
+            "command": 0,
+            "index": 3,
+            "arguments": {
+              "action": "place_object"
+            }
+          },
+          {
+            "command": 1,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "kitchen"
+            }
+          },
+          {
+            "command": 1,
+            "index": 1,
+            "arguments": {
+              "action": "count",
+              "target_to_count": "cups"
+            }
+          }
+        ],
+        "fallback": [
+          [
+            {
+              "command": 0,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "counter"
+              }
+            },
+            {
+              "command": 0,
+              "index": 1,
+              "arguments": {
+                "action": "pick_object",
+                "object_to_pick": "cup"
+              }
+            },
+            {
+              "command": 0,
+              "index": 2,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "dishwasher"
+              }
+            },
+            {
+              "command": 0,
+              "index": 3,
+              "arguments": {
+                "action": "place_object"
+              }
+            }
+          ],
+          [
+            {
+              "command": 1,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "kitchen"
+              }
+            },
+            {
+              "command": 1,
+              "index": 1,
+              "arguments": {
+                "action": "count",
+                "target_to_count": "cups"
+              }
+            }
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "name": "here_named_start_drives_back_when_forced_late",
+    "fixture": {
+      "name": "here_named_start_drives_back_when_forced_late",
+      "description": "here_forced_late_by_gripper with a named start: c1's pick runs after a go_to back to S, not at A.",
+      "commands": [
+        [
+          {
+            "action": "pick_object",
+            "object_to_pick": "cup"
+          },
+          {
+            "action": "go_to",
+            "location_to_go": "A"
+          },
+          {
+            "action": "place_object"
+          }
+        ],
+        [
+          {
+            "action": "pick_object",
+            "object_to_pick": "book"
+          },
+          {
+            "action": "go_to",
+            "location_to_go": "B"
+          },
+          {
+            "action": "place_object"
+          }
+        ]
+      ],
+      "coords": {
+        "A": [
+          5,
+          0
+        ],
+        "B": [
+          6,
+          0
+        ],
+        "S": [
+          0,
+          0
+        ]
+      },
+      "origin": [
+        0,
+        0
+      ],
+      "origin_name": "S",
+      "expect": {
+        "per_command_order": true,
+        "non_goto_preserved": true,
+        "gripper_invariant": true,
+        "gripper_walk_strict": true,
+        "go_to_order": [
+          "A",
+          "S",
+          "B"
+        ],
+        "source_idx_order": [
+          0,
+          1,
+          2,
+          -1,
+          0,
+          1,
+          2
+        ],
+        "fallback_source_idx": [
+          [
+            -1,
+            0,
+            1,
+            2
+          ],
+          [
+            -1,
+            0,
+            1,
+            2
+          ]
+        ]
+      }
+    },
+    "variants": {
+      "historical-92800e8a2": {
+        "checked": false,
+        "merge_options": [
+          "locator",
+          "origin"
+        ],
+        "merged": [
+          {
+            "command": 0,
+            "index": 0,
+            "arguments": {
+              "action": "pick_object",
+              "object_to_pick": "cup"
+            }
+          },
+          {
+            "command": 0,
+            "index": 1,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "A"
+            }
+          },
+          {
+            "command": 0,
+            "index": 2,
+            "arguments": {
+              "action": "place_object"
+            }
+          },
+          {
+            "command": 1,
+            "index": 0,
+            "arguments": {
+              "action": "pick_object",
+              "object_to_pick": "book"
+            }
+          },
+          {
+            "command": 1,
+            "index": 1,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "B"
+            }
+          },
+          {
+            "command": 1,
+            "index": 2,
+            "arguments": {
+              "action": "place_object"
+            }
+          }
+        ],
+        "fallback": [
+          [
+            {
+              "command": 0,
+              "index": 0,
+              "arguments": {
+                "action": "pick_object",
+                "object_to_pick": "cup"
+              }
+            },
+            {
+              "command": 0,
+              "index": 1,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "A"
+              }
+            },
+            {
+              "command": 0,
+              "index": 2,
+              "arguments": {
+                "action": "place_object"
+              }
+            }
+          ],
+          [
+            {
+              "command": 1,
+              "index": 0,
+              "arguments": {
+                "action": "pick_object",
+                "object_to_pick": "book"
+              }
+            },
+            {
+              "command": 1,
+              "index": 1,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "B"
+              }
+            },
+            {
+              "command": 1,
+              "index": 2,
+              "arguments": {
+                "action": "place_object"
+              }
+            }
+          ]
+        ]
+      },
+      "home2-c5728e606": {
+        "checked": true,
+        "merge_options": [
+          "locator",
+          "origin",
+          "origin_name"
+        ],
+        "merged": [
+          {
+            "command": 0,
+            "index": 0,
+            "arguments": {
+              "action": "pick_object",
+              "object_to_pick": "cup"
+            }
+          },
+          {
+            "command": 0,
+            "index": 1,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "A"
+            }
+          },
+          {
+            "command": 0,
+            "index": 2,
+            "arguments": {
+              "action": "place_object"
+            }
+          },
+          {
+            "command": 1,
+            "index": -1,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "S"
+            }
+          },
+          {
+            "command": 1,
+            "index": 0,
+            "arguments": {
+              "action": "pick_object",
+              "object_to_pick": "book"
+            }
+          },
+          {
+            "command": 1,
+            "index": 1,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "B"
+            }
+          },
+          {
+            "command": 1,
+            "index": 2,
+            "arguments": {
+              "action": "place_object"
+            }
+          }
+        ],
+        "fallback": [
+          [
+            {
+              "command": 0,
+              "index": -1,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "S"
+              }
+            },
+            {
+              "command": 0,
+              "index": 0,
+              "arguments": {
+                "action": "pick_object",
+                "object_to_pick": "cup"
+              }
+            },
+            {
+              "command": 0,
+              "index": 1,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "A"
+              }
+            },
+            {
+              "command": 0,
+              "index": 2,
+              "arguments": {
+                "action": "place_object"
+              }
+            }
+          ],
+          [
+            {
+              "command": 1,
+              "index": -1,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "S"
+              }
+            },
+            {
+              "command": 1,
+              "index": 0,
+              "arguments": {
+                "action": "pick_object",
+                "object_to_pick": "book"
+              }
+            },
+            {
+              "command": 1,
+              "index": 1,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "B"
+              }
+            },
+            {
+              "command": 1,
+              "index": 2,
+              "arguments": {
+                "action": "place_object"
+              }
+            }
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "name": "place_then_pick_in_one_segment_still_holds",
+    "fixture": {
+      "name": "place_then_pick_in_one_segment_still_holds",
+      "commands": [
+        [
+          {
+            "action": "go_to",
+            "location_to_go": "A"
+          },
+          {
+            "action": "pick_object",
+            "object_to_pick": "cup"
+          },
+          {
+            "action": "go_to",
+            "location_to_go": "B"
+          },
+          {
+            "action": "place_object"
+          },
+          {
+            "action": "pick_object",
+            "object_to_pick": "plate"
+          },
+          {
+            "action": "go_to",
+            "location_to_go": "D"
+          },
+          {
+            "action": "place_object"
+          }
+        ],
+        [
+          {
+            "action": "go_to",
+            "location_to_go": "C"
+          },
+          {
+            "action": "pick_object",
+            "object_to_pick": "apple"
+          },
+          {
+            "action": "go_to",
+            "location_to_go": "E"
+          },
+          {
+            "action": "place_object"
+          }
+        ]
+      ],
+      "coords": {
+        "A": [
+          20,
+          0
+        ],
+        "B": [
+          5,
+          0
+        ],
+        "C": [
+          5.1,
+          0
+        ],
+        "D": [
+          0,
+          10
+        ],
+        "E": [
+          5.2,
+          0
+        ]
+      },
+      "origin": [
+        20,
+        0
+      ],
+      "expect": {
+        "gripper_invariant": true,
+        "gripper_walk_strict": true,
+        "per_command_order": true,
+        "non_goto_preserved": true
+      }
+    },
+    "variants": {
+      "historical-92800e8a2": {
+        "checked": true,
+        "merge_options": [
+          "locator",
+          "origin"
+        ],
+        "merged": [
+          {
+            "command": 0,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "A"
+            }
+          },
+          {
+            "command": 0,
+            "index": 1,
+            "arguments": {
+              "action": "pick_object",
+              "object_to_pick": "cup"
+            }
+          },
+          {
+            "command": 0,
+            "index": 2,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "B"
+            }
+          },
+          {
+            "command": 0,
+            "index": 3,
+            "arguments": {
+              "action": "place_object"
+            }
+          },
+          {
+            "command": 0,
+            "index": 4,
+            "arguments": {
+              "action": "pick_object",
+              "object_to_pick": "plate"
+            }
+          },
+          {
+            "command": 0,
+            "index": 5,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "D"
+            }
+          },
+          {
+            "command": 0,
+            "index": 6,
+            "arguments": {
+              "action": "place_object"
+            }
+          },
+          {
+            "command": 1,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "C"
+            }
+          },
+          {
+            "command": 1,
+            "index": 1,
+            "arguments": {
+              "action": "pick_object",
+              "object_to_pick": "apple"
+            }
+          },
+          {
+            "command": 1,
+            "index": 2,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "E"
+            }
+          },
+          {
+            "command": 1,
+            "index": 3,
+            "arguments": {
+              "action": "place_object"
+            }
+          }
+        ],
+        "fallback": [
+          [
+            {
+              "command": 0,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "A"
+              }
+            },
+            {
+              "command": 0,
+              "index": 1,
+              "arguments": {
+                "action": "pick_object",
+                "object_to_pick": "cup"
+              }
+            },
+            {
+              "command": 0,
+              "index": 2,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "B"
+              }
+            },
+            {
+              "command": 0,
+              "index": 3,
+              "arguments": {
+                "action": "place_object"
+              }
+            },
+            {
+              "command": 0,
+              "index": 4,
+              "arguments": {
+                "action": "pick_object",
+                "object_to_pick": "plate"
+              }
+            },
+            {
+              "command": 0,
+              "index": 5,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "D"
+              }
+            },
+            {
+              "command": 0,
+              "index": 6,
+              "arguments": {
+                "action": "place_object"
+              }
+            }
+          ],
+          [
+            {
+              "command": 1,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "C"
+              }
+            },
+            {
+              "command": 1,
+              "index": 1,
+              "arguments": {
+                "action": "pick_object",
+                "object_to_pick": "apple"
+              }
+            },
+            {
+              "command": 1,
+              "index": 2,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "E"
+              }
+            },
+            {
+              "command": 1,
+              "index": 3,
+              "arguments": {
+                "action": "place_object"
+              }
+            }
+          ]
+        ]
+      },
+      "home2-c5728e606": {
+        "checked": true,
+        "merge_options": [
+          "locator",
+          "origin"
+        ],
+        "merged": [
+          {
+            "command": 0,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "A"
+            }
+          },
+          {
+            "command": 0,
+            "index": 1,
+            "arguments": {
+              "action": "pick_object",
+              "object_to_pick": "cup"
+            }
+          },
+          {
+            "command": 0,
+            "index": 2,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "B"
+            }
+          },
+          {
+            "command": 0,
+            "index": 3,
+            "arguments": {
+              "action": "place_object"
+            }
+          },
+          {
+            "command": 0,
+            "index": 4,
+            "arguments": {
+              "action": "pick_object",
+              "object_to_pick": "plate"
+            }
+          },
+          {
+            "command": 0,
+            "index": 5,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "D"
+            }
+          },
+          {
+            "command": 0,
+            "index": 6,
+            "arguments": {
+              "action": "place_object"
+            }
+          },
+          {
+            "command": 1,
+            "index": 0,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "C"
+            }
+          },
+          {
+            "command": 1,
+            "index": 1,
+            "arguments": {
+              "action": "pick_object",
+              "object_to_pick": "apple"
+            }
+          },
+          {
+            "command": 1,
+            "index": 2,
+            "arguments": {
+              "action": "go_to",
+              "location_to_go": "E"
+            }
+          },
+          {
+            "command": 1,
+            "index": 3,
+            "arguments": {
+              "action": "place_object"
+            }
+          }
+        ],
+        "fallback": [
+          [
+            {
+              "command": 0,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "A"
+              }
+            },
+            {
+              "command": 0,
+              "index": 1,
+              "arguments": {
+                "action": "pick_object",
+                "object_to_pick": "cup"
+              }
+            },
+            {
+              "command": 0,
+              "index": 2,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "B"
+              }
+            },
+            {
+              "command": 0,
+              "index": 3,
+              "arguments": {
+                "action": "place_object"
+              }
+            },
+            {
+              "command": 0,
+              "index": 4,
+              "arguments": {
+                "action": "pick_object",
+                "object_to_pick": "plate"
+              }
+            },
+            {
+              "command": 0,
+              "index": 5,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "D"
+              }
+            },
+            {
+              "command": 0,
+              "index": 6,
+              "arguments": {
+                "action": "place_object"
+              }
+            }
+          ],
+          [
+            {
+              "command": 1,
+              "index": 0,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "C"
+              }
+            },
+            {
+              "command": 1,
+              "index": 1,
+              "arguments": {
+                "action": "pick_object",
+                "object_to_pick": "apple"
+              }
+            },
+            {
+              "command": 1,
+              "index": 2,
+              "arguments": {
+                "action": "go_to",
+                "location_to_go": "E"
+              }
+            },
+            {
+              "command": 1,
+              "index": 3,
+              "arguments": {
+                "action": "place_object"
+              }
+            }
+          ]
+        ]
+      }
+    }
+  }
+]

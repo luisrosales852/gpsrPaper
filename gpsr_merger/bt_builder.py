@@ -34,9 +34,16 @@ def build_tree(
     deadline received through ExecutionHooks inside each blocking skill.
     """
     return ExecutionTree(
-        plan, subtask_handlers, on_action_complete, retry_count, global_budget_s,
-        on_fallback_entry, is_completed, on_action_start,
-        RecoveryPolicy(recovery_policy), execution_hooks or ExecutionHooks(),
+        plan,
+        subtask_handlers,
+        on_action_complete,
+        retry_count,
+        global_budget_s,
+        on_fallback_entry,
+        is_completed,
+        on_action_start,
+        RecoveryPolicy(recovery_policy),
+        execution_hooks or ExecutionHooks(),
     )
 
 

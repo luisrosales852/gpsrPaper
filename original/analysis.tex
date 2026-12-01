@@ -1,0 +1,326 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\IfFileExists{lmodern.sty}{\usepackage{lmodern}}{}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{amsmath,amssymb}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  frame=lines,
+  breaklines=true, columns=fullflexible,
+  aboveskip=6pt, belowskip=6pt
+}
+\setlist{itemsep=2pt,leftmargin=*}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{Notes on the GPSR Command Merger\\and Directions for a Task-Planning Paper}
+\author{}
+\date{October 2026}
+
+\sloppy
+\begin{document}
+\maketitle
+
+\section{Summary}
+
+These notes review the current state of the GPSR multi-command merger
+(\code{gpsr\_merger/}), the behaviour-tree executor built on top of it, and the
+MuJoCo simulation used to produce figures. The scenario suite and both
+simulation scenarios were run, along with two small scripts written to probe
+specific behaviours (\code{fallback\_bug.py} and \code{dp\_bench.py}). The GPSR
+section of the current RoboCup@Home rulebook was also consulted.
+
+The merger works and the code is clean, but in its present form it does not
+support a research paper. The scheduling problem it solves is small and well
+studied, the evaluation consists of one scenario chosen to favour interleaving,
+and several behaviours observed during execution weaken the reported 28\%
+improvement. Section~\ref{sec:issues} describes these behaviours,
+Sections~\ref{sec:framing} and~\ref{sec:sim} discuss how the work is likely to
+be received, and Section~\ref{sec:roadmap} outlines a possible paper.
+
+\subsection*{Current claims}
+The merger splits each parsed command into segments that begin with a
+\code{go\_to}, then runs a Held-Karp dynamic program over the segments. The
+program minimizes straight-line travel subject to two constraints: each
+command's segments keep their original order, and the robot holds at most one
+object at a time. When there are more than 16 segments the merger falls back to
+executing commands one after another. The resulting plan is executed by a
+py\_trees selector that switches to a per-command sequential plan whenever an
+action fails. On the \code{showcase\_merge} scenario the merged plan takes
+113.6\,s and 33.0\,m of driving, against 158.4\,s and 57.6\,m for the
+sequential plan. These numbers reproduce exactly.
+
+\section{Issues observed during execution}\label{sec:issues}
+
+\subsection{Interleaving changes the answers the robot gives}
+In the merged run of \code{showcase\_merge}, the fourth command reports the
+wrong result:
+\begin{lstlisting}
+merged      3  About the biggest fruit on the side table: Maria; office
+sequential  3  About the biggest fruit on the side table: biggest fruit: melon; office
+\end{lstlisting}
+The same happens in \code{showcase\_all\_leaves}, where the second command
+reports ``dishwasher; start\_location'' as the result of inspecting the fruit.
+In the simulator, \code{say\_with\_context} draws on a list of recent results
+that is shared across commands, so once the commands are interleaved it picks
+up results produced by a different command. The run is still counted as fully
+successful, since success is judged from status codes alone.
+
+On the robot, \code{hri.add\_command\_history} also keeps a single history for
+all commands, so it would be worth checking whether \code{say\_with\_context}
+is affected there too.
+
+More generally, the merger treats commands as independent, which is not always
+true. Information can flow between them through shared histories, and they can
+interact through the environment: if one command moves a cup out of the
+kitchen and another counts the cups in the kitchen, the second answer depends
+on the execution order.
+
+\subsection{The fallback path can violate the gripper constraint}
+Consider a batch where command~1 picks up a cup, and a \code{count} action
+belonging to command~0 then fails. Missed detections of this kind are the most
+common failure on the real robot. The selector moves to the sequential
+fallback, which skips actions already completed:
+\begin{lstlisting}
+('go_to D', None)       ('pick cup', 'cup')
+('go_to A', 'cup')      ('count FAIL', 'cup')  x3
+('go_to B', 'cup')      ('pick plate WHILE HOLDING cup', 'cup')
+('go_to C', 'cup')      ('place cup', None)
+('go_to E', None)       ('place None', None)
+root: Status.SUCCESS
+\end{lstlisting}
+The robot attempts a second pick while holding the cup, leaves the cup at
+command~0's destination, and command~1 places nothing, yet the tree reports
+success. The invariant checks in \code{tests/\_merger\_helpers.py} only inspect
+\code{plan.actions} and never exercise this path. It is also worth noting that
+a single failed perception action discards the remainder of the optimized plan.
+
+\subsection{Travel cost is underestimated when the robot accompanies a person}
+The planner assumes the robot finishes each segment at the location where the
+segment began. This does not hold for \code{guide\_person\_to} or
+\code{follow\_person\_until}, which end elsewhere.
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Scenario and mode & Planned (m) & Driven (m) & Difference (m) \\
+\midrule
+\code{showcase\_merge}, merged & 32.93 & 33.01 & 0.08 \\
+\code{showcase\_all\_leaves}, merged & 27.96 & 38.70 & 10.74 \\
+\code{showcase\_all\_leaves}, sequential & 31.55 & 40.27 & 8.71 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+In \code{showcase\_all\_leaves} the difference between planned and driven
+distance (10.7\,m) is several times larger than the saving attributed to
+merging (1.6\,m). Giving each segment separate start and end locations would
+address this and turns the problem into an asymmetric TSP.
+
+\subsection{The segment limit}
+Because each command's segments must stay in order, a reachable state of the
+dynamic program is fully described by how many segments of each command have
+been executed, together with the last segment. The number of such states is
+$\prod_c (k_c+1)$, where $k_c$ is the number of segments in command $c$, which
+is far smaller than $2^M$. A version of the dynamic program indexed this way,
+with the same constraints, gave the following results on randomly generated
+batches:
+
+\begin{center}
+\begin{tabular}{rrrrrl}
+\toprule
+$M$ & Commands & States & $2^M$ & Time & Merger cost / optimal cost \\
+\midrule
+12 & 4 & 256 & 4\,096 & 0.002\,s & 33.5 / 33.5 \\
+18 & 4 & 900 & 262\,144 & 0.007\,s & 90.0 / 48.4 \\
+22 & 5 & 4\,500 & $4.2\times10^6$ & 0.022\,s & 115.6 / 58.2 \\
+26 & 6 & 22\,500 & $6.7\times10^7$ & 0.30\,s & 114.7 / 52.4 \\
+32 & 8 & 390\,625 & $4.3\times10^9$ & 5.9\,s & 121.6 / 51.2 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Above 16 segments the current merger uses the sequential order, which costs
+roughly twice the optimum in these examples. That said, an actual GPSR batch
+has three commands and typically six to nine segments, a size at which
+exhaustive search is already fast. The choice of solver is therefore unlikely
+to be seen as a contribution in itself.
+
+\subsection{Other observations}
+\begin{itemize}
+  \item A segment with no leading \code{go\_to} is meant to run wherever the
+    robot currently is, but it has no location in the planner and can be
+    scheduled anywhere.
+  \item Leaves block until their action finishes, so the py\_trees
+    \code{Timeout} decorators are never checked during an action and the tree
+    cannot interrupt anything.
+  \item \code{Retry} repeats actions such as \code{give\_object} and
+    \code{place\_object} without checking whether they partly succeeded.
+  \item Some plans have the robot report its answer at the garage or office.
+    In GPSR, answers are meant to be given to a person.
+  \item The 300\,s global budget, a possible sequential re-run, and the time
+    needed to hear and confirm three commands all have to fit within the
+    seven-minute test.
+\end{itemize}
+
+\section{Likely reviewer concerns}\label{sec:framing}
+
+\paragraph{Relation to existing work.}
+Routing a single-capacity vehicle through pickups and deliveries with
+precedence constraints is the stacker crane and pickup-and-delivery problem
+\cite{frederickson1978,savelsbergh1995,heldkarp1962}. An exact solver for it is
+unlikely to be accepted as new on its own. What the operations-research
+literature does not cover is the robotics side: actions that fail, commands
+that affect each other, and plans produced by a language model from speech.
+
+\paragraph{Choice of objective.}
+The 2026 GPSR score sheet \cite{rulebook} gives 250 points for each of the
+three commands and a 200-point bonus for interleaved execution. The bonus
+applies only if all three commands are given at once and the interleaving is
+``meaningful''. The test is limited to seven minutes, and in one-by-one mode
+the timer is paused while the robot is back at the instruction point. The
+quantity that matters in competition is therefore the expected score within the
+time limit, not distance travelled. Interleaving has costs as well as benefits:
+objects are carried for longer, results from different commands can be
+confused, and there are more opportunities to fail. Studying this trade-off is
+probably a more interesting question than minimizing distance.
+
+\paragraph{Baseline.}
+Under the rules, the alternative to batching is to take commands one at a time
+and return to the operator after each. The sequential baseline in the simulator
+runs the commands back to back without returning, which does not match either
+mode. Comparisons with a classical planner or with a language model asked to
+merge the plans directly would also be expected.
+
+\paragraph{Amount of evidence.}
+The reported improvement comes from a single deterministic run of one scenario
+that was constructed so that interleaving pays off. The other prepared scenario
+shows a 2.5\% improvement.
+
+\section{Simulation}\label{sec:sim}
+\begin{itemize}
+  \item MuJoCo is used only for rendering. Poses are written directly, there is
+    no contact or dynamics, perception succeeds whenever a target is within a
+    fixed radius, and failures occur only when injected by hand.
+  \item The apartment has no interior walls so that driven distance matches the
+    straight-line distance used by the planner. Reviewers may see this as
+    tailoring the environment to the model. Using path distances from an
+    occupancy grid or navigation mesh in the locator would avoid the issue.
+  \item None of the 27 scheduler test scenarios can run in the apartment, so
+    the simulator currently covers two scenarios.
+\end{itemize}
+
+\section{A possible paper}\label{sec:roadmap}
+
+One option is to frame the work around interleaving several spoken commands
+when actions can fail, with the following contributions.
+
+\begin{enumerate}
+  \item \textbf{Problem formulation.} Each parsed command becomes a
+    partially ordered plan over shared resources: the gripper, a person the
+    robot is attending to, stored results, and object states. Recording what
+    each action reads and writes makes it possible to tell which commands can
+    safely be reordered, which addresses the first issue above.
+  \item \textbf{Planning under failure.} The planner maximizes expected score
+    given per-skill success rates and the time limit. When an action fails,
+    the robot replans from its current pose and gripper state rather than
+    restarting every command, which requires \code{merge()} to accept an
+    initial gripper state. Separate start and end locations per segment and the
+    smaller state space from Section~2.4 fit naturally here.
+  \item \textbf{Benchmark.} Command sets drawn from the official generator
+    \cite{cmdgen}, rephrased by a language model as the rulebook describes,
+    and executed in several home layouts with walls and randomized skill
+    outcomes. Success is checked against the final world state (object in the
+    right place, correct answer given) rather than status codes. A benchmark
+    of this kind is likely to be useful to other teams.
+  \item \textbf{Robot results} from RoboCup 2026, including whether the bonus
+    was awarded.
+\end{enumerate}
+
+\subsection*{Simulation setup}
+A lightweight simulator with randomized outcomes can run thousands of trials
+across command sets, layouts and failure seeds. A smaller number of trials in
+Gazebo or Isaac Sim running the team's ROS~2 and Nav2 stack would show that the
+same code runs in both settings. Habitat~3.0 or PARTNR scenes
+\cite{habitat3,partnr} are an option if more varied homes are needed.
+
+\subsection*{Baselines, ablations and metrics}
+\begin{center}
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+Baselines & One command at a time with return to the operator; commands back
+  to back; greedy nearest-neighbour ordering; a PDDL planner such as Fast
+  Downward \cite{fastdownward} given all goals at once (see also LLM+P
+  \cite{llmp}); a language model asked to merge the plans, with constraint
+  violations counted; the proposed method. \\
+\midrule
+Ablations & Gripper constraint on and off; dependency checking on and off;
+  replanning versus sequential fallback; straight-line versus path distance;
+  separate segment end locations. \\
+\midrule
+Metrics & Rulebook score including partial credit; correctness from final world
+  state; time; distance; constraint violations during execution; how often the
+  fallback is used; whether the bonus conditions are met. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection*{Errors before the merger}
+Commands sometimes lose their first part during parsing by the language model.
+Measuring parsing accuracy on generated and rephrased commands, and reporting
+where errors arise (speech recognition, parsing, merging, execution), would
+answer a question reviewers are likely to ask.
+
+\subsection*{Remaining tasks}
+\begin{itemize}
+  \item Replace the hand-written scenarios with randomized property-based tests
+    \cite{hypothesis}, and check constraints on the execution log, including
+    the fallback path.
+  \item Settle licensing and authorship with the \code{home2} maintainers
+    before making the repository public; \code{home2} has no license file.
+  \item Related work should cover language-model task planning
+    \cite{saycan,progprompt,llmp}, behaviour-tree generation with language
+    models \cite{btgenbot}, embodied planning benchmarks
+    \cite{partnr,embodiedbench}, and previous RoboCup@Home systems
+    \cite{nimbro2024,gpsrfm2023,prompteng2024}.
+\end{itemize}
+
+\section*{Reproducing the observations}
+\begin{lstlisting}
+python3 run_scenarios.py
+python -m sim.run_sim --mode both --no-video
+python -m sim.run_sim --scenario showcase_all_leaves --mode both --no-video
+python fallback_bug.py path/to/gpsrPaper-main
+python dp_bench.py     path/to/gpsrPaper-main
+\end{lstlisting}
+Reported answers and planned versus driven distance are in
+\code{out/merged/run.json} and \code{out/sequential/run.json}.
+
+\begin{thebibliography}{99}\small
+\bibitem{rulebook} RoboCup@Home Technical Committee. \emph{RoboCup@Home Rulebook}, GPSR task and score sheet. \url{https://github.com/RoboCupAtHome/RuleBook}, accessed October 2026.
+\bibitem{cmdgen} RoboCup@Home. \emph{GPSR Command Generator}. \url{https://github.com/RoboCupAtHome/CommandGenerator}.
+\bibitem{heldkarp1962} M.~Held and R.~M.~Karp. A dynamic programming approach to sequencing problems. \emph{J.\ SIAM}, 10(1):196--210, 1962.
+\bibitem{frederickson1978} G.~N.~Frederickson, M.~S.~Hecht, and C.~E.~Kim. Approximation algorithms for some routing problems. \emph{SIAM J.\ Computing}, 7(2):178--193, 1978.
+\bibitem{savelsbergh1995} M.~W.~P.~Savelsbergh and M.~Sol. The general pickup and delivery problem. \emph{Transportation Science}, 29(1):17--29, 1995.
+\bibitem{fastdownward} M.~Helmert. The Fast Downward planning system. \emph{JAIR}, 26:191--246, 2006.
+\bibitem{llmp} B.~Liu et al. LLM+P: Empowering large language models with optimal planning proficiency. arXiv:2304.11477, 2023.
+\bibitem{saycan} M.~Ahn et al. Do as I can, not as I say: Grounding language in robotic affordances. arXiv:2204.01691, 2022.
+\bibitem{progprompt} I.~Singh et al. ProgPrompt: Generating situated robot task plans using large language models. \emph{ICRA}, 2023.
+\bibitem{btgenbot} R.~A.~Izzo, G.~Bardaro, and M.~Matteucci. BTGenBot: Behavior tree generation for robotic tasks with lightweight LLMs. arXiv:2403.12761, 2024.
+\bibitem{habitat3} X.~Puig et al. Habitat 3.0: A co-habitat for humans, avatars and robots. arXiv:2310.13724, 2023.
+\bibitem{partnr} M.~Chang et al. PARTNR: A benchmark for planning and reasoning in embodied multi-agent tasks. arXiv:2411.00081, 2024.
+\bibitem{embodiedbench} R.~Yang et al. EmbodiedBench: Comprehensive benchmarking multi-modal LLMs as vision-driven embodied agents. arXiv:2502.09560, 2025.
+\bibitem{nimbro2024} R.~Memmesheimer et al. RoboCup@Home 2024 OPL winner NimbRo: Anthropomorphic service robots using foundation models for perception and planning. arXiv:2412.14989, 2024.
+\bibitem{gpsrfm2023} Foundation model based open vocabulary task planning and executive system for general purpose service robots. arXiv:2308.03357, 2023.
+\bibitem{prompteng2024} A comparison of prompt engineering techniques for task planning and execution in service robotics. arXiv:2410.22997, 2024.
+\bibitem{hypothesis} D.~R.~MacIver, Z.~Hatfield-Dodds, et al. Hypothesis: A new approach to property-based testing. \emph{JOSS}, 4(43):1891, 2019.
+\end{thebibliography}
+
+\end{document}

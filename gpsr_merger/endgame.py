@@ -1,12 +1,22 @@
 """Nominal deadline planning for already-parsed remaining GPSR commands."""
+
 from dataclasses import dataclass
 from functools import lru_cache
 import math
 
 from gpsr_merger.merger import (
-    _ESCORT_DESTINATION, _GRIPPER_ACQUIRES, _GRIPPER_RELEASES, _STATE_CAP,
-    _annotate_effects, _build_holding_after, _build_needs, _decompose,
-    _flatten, _gripper_holder, _kind, _room_table,
+    _ESCORT_DESTINATION,
+    _GRIPPER_ACQUIRES,
+    _GRIPPER_RELEASES,
+    _STATE_CAP,
+    _annotate_effects,
+    _build_holding_after,
+    _build_needs,
+    _decompose,
+    _flatten,
+    _gripper_holder,
+    _kind,
+    _room_table,
 )
 
 
@@ -20,8 +30,18 @@ class EndgamePlan:
     elapsed_s: float  # includes the terminal return
 
 
-def plan_endgame(commands, *, start, home, travel_s, skill_durations_s,
-                 remaining_s, bin_s=1, initial_holder=None, room_of=None):
+def plan_endgame(
+    commands,
+    *,
+    start,
+    home,
+    travel_s,
+    skill_durations_s,
+    remaining_s,
+    bin_s=1,
+    initial_holder=None,
+    room_of=None,
+):
     """Maximize completed residual commands, then minimize time including return.
 
     travel_s(a, b) gives nominal seconds for the whole leg or None if unreachable.
@@ -112,7 +132,7 @@ def plan_endgame(commands, *, start, home, travel_s, skill_durations_s,
                 step = drive(place, entry) + inside
                 if step > left * bin_s:
                     continue
-                next_k = k[:c] + (done + 1,) + k[c+1:]
+                next_k = k[:c] + (done + 1,) + k[c + 1 :]
                 suffix = solve(next_k, exit_site, left - math.ceil(step / bin_s))
                 if suffix is not None:
                     score, duration, order = suffix
@@ -134,5 +154,11 @@ def plan_endgame(commands, *, start, home, travel_s, skill_durations_s,
         order.append((c, counts[c]))
         counts[c] += 1
     completed = tuple(c for c, done in enumerate(counts) if done and done == lengths[c])
-    return EndgamePlan(_flatten(schedule, flat, commands, start), tuple(order), completed,
-                       home, drive(final_place, home), elapsed)
+    return EndgamePlan(
+        _flatten(schedule, flat, commands, start),
+        tuple(order),
+        completed,
+        home,
+        drive(final_place, home),
+        elapsed,
+    )
