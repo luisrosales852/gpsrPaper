@@ -30,7 +30,7 @@ Corollaries:
 ## Commands
 
 ```bash
-python3 run_scenarios.py          # merger smoke test — expect 40/40
+python3 run_scenarios.py          # merger smoke test — expect 54/54
 python3 run_scenarios.py -v       # also print the merged ordering per scenario
 
 # Simulation (needs the venv; Python 3.14)
@@ -41,9 +41,10 @@ python3.14 -m venv .venv
 .venv/bin/python -m sim.run_sim --mode both --no-video    # event log only, ~0.1 s
 .venv/bin/python -m sim.run_sim --mode both               # -> out/side_by_side.{mp4,png}, ~1 min
 .venv/bin/python -m sim.run_sim --scenario showcase_all_leaves   # 13-leaf coverage run
-.venv/bin/pytest tests/test_sim_run.py -q                 # 12 tests, headless, <1 s
+.venv/bin/pytest tests/test_sim_run.py -q                 # 13 tests, headless, <1 s
 python3 -m tests.test_progress_dp                         # DP vs Held-Karp oracle, no venv
 python3 -m tests.test_dependencies                        # conflict order + oracle under deps, no venv
+python3 -m tests.test_scene_graph                         # scene graph vs place-only, no venv
 .venv/bin/python -m tests.test_sim_run                    # same checks without pytest
 ```
 
@@ -118,6 +119,20 @@ Things that will bite you:
   like `distance=`) makes a room overlap the spots inside it; without it only equal
   names conflict. `dependencies=False` = travel-only, for ablations. Sim passes
   `World.room_of` (zones). `scenarios/merger.json` `dep_*` pin the cases.
+- **`planner=`** `"dp"` (default; nearest-eligible above `_STATE_CAP`), `"greedy"`
+  (nearest eligible segment, the paper's baseline) or `"sequential"`.
+- **Escorts move the robot.** `_collapse_redundant_go_tos` resets its idea of
+  the robot's place after `guide_person_to` / `follow_person_until`, so a later
+  `go_to` back to the escort's start is kept.
+- **Optional scene graph.** `merge(scene=SceneGraph(...))`
+  (`gpsr_merger/scene_graph.py`, stdlib only) supersedes `room_of`: aliases
+  resolve to one node, containment has any depth, object state is typed by kind
+  (`(domain, place, ids)`, `ids=None` = any), people found by name are keyed
+  by name, `count` reads people *or* objects by its target, and go_tos to
+  aliases of one node collapse. Names the graph does not know overlap everything.
+  Without `scene` the plan is identical to the old one. Sim: `World.scene_graph()`,
+  enabled with `run_sim --scene-graph`. Scenarios `scene_*` pin the cases;
+  `tests/test_scene_graph.py` compares it with place-only on random batches.
 - **`distance=` is the only metric hook.** `merge(..., distance=fn)` replaces
   `_euclidean`. It takes location **names**, `fn(from_name | None, to_name)`, where
   `None` is the robot origin (only asked when `origin` is not None) — the same
@@ -218,7 +233,8 @@ both orderings, and one run with injected failures) and
 
 **Adding a merger scenario:** append an object to `scenarios/merger.json` with
 `commands`, optional `coords` / `origin` / `distance_overrides` / `rooms` (`{place: room}`
-→ `room_of`) / `dependencies` (false = travel-only), and an `expect` block.
+→ `room_of`) / `dependencies` (false = travel-only) / `scene` (`{parent, aliases,
+categories}` → `SceneGraph`), and an `expect` block.
 `tests/_merger_helpers.merge_kwargs` turns those into `merge()` arguments. Every key in
 `expect` is optional; the supported checks are exactly the keys handled in
 `tests/_merger_helpers.evaluate_expectations` (`plan_kinds`, `go_to_order`,

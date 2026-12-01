@@ -215,6 +215,28 @@ def test_robot_keeps_clear_of_people():
                     sc, mode, fail, i, (x, y), p.name, round(d, 3))
 
 
+
+
+def test_reports_use_only_their_own_commands_results():
+    """A report built from context may only cite its own command's results
+    (an interleaved plan otherwise answers with another command's data)."""
+    for scenario in ("showcase_all_leaves", "showcase_merge"):
+        for mode in ("merged", "sequential"):
+            _, log, _ = run(mode, scenario)
+            own = {}
+            for e in _ends(log):
+                if e["status"] != "EXECUTION_SUCCESS":
+                    continue
+                if e["kind"] == "say_with_context":
+                    ctx = str(e["result"]).split(": ", 1)
+                    pieces = ctx[1].split("; ") if len(ctx) == 2 else []
+                    assert pieces, f"{scenario}/{mode}: report has no context"
+                    for piece in pieces:
+                        assert piece in own.get(e["cmd"], []), (scenario, mode, e["cmd"], piece)
+                elif e["kind"] != "go_to" and e["result"] is not None:
+                    own.setdefault(e["cmd"], []).append(str(e["result"]))
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):

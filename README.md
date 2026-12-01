@@ -8,6 +8,7 @@ execution layer, pulled out of `RoBorregos/home2` for research work.
 ```
 gpsr_merger/          the contribution
   merger.py           interleaving planner (progress-vector DP over go_to-led segments)
+  scene_graph.py      optional scene graph for dependencies (aliases, containment, object kinds)
   bt_builder.py       builds the py_trees tree from a merged plan
   leaf_behaviours.py  the leaf behaviours (ActionLeaf, SequentialFallbackLeaf, ...)
   timeouts.py         per-action + global time budgets
@@ -15,7 +16,7 @@ gpsr_merger/          the contribution
 tests/
   _merger_helpers.py  invariant checkers + scenario harness
 scenarios/
-  merger.json         40 declarative scenarios (commands + coords + expect block)
+  merger.json         54 declarative scenarios (commands + coords + expect block)
 sim/                  MuJoCo visual simulation (see below)
 reference/
   gpsr_task_manager.py   the real ROS node, UNMODIFIED — on-robot wiring reference
@@ -25,7 +26,7 @@ run_scenarios.py      smoke test: runs all 40 scenarios
 ## Running
 
 ```bash
-python3 run_scenarios.py       # 40/40 expected
+python3 run_scenarios.py       # 54/54 expected
 python3 run_scenarios.py -v    # also print the merged ordering per scenario
 ```
 

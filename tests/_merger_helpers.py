@@ -8,7 +8,8 @@ production module focused on planning.
 from types import SimpleNamespace
 from typing import Any, Iterable, List, Sequence, Tuple
 
-from gpsr_merger.merger import InterleavedPlan, PlanAction, _action_effects, _norm_location
+from gpsr_merger.merger import InterleavedPlan, PlanAction, _command_effects, _norm_location
+from gpsr_merger.scene_graph import SceneGraph
 
 
 def gripper_invariant_holds(plan: Iterable[PlanAction]) -> bool:
@@ -90,31 +91,39 @@ def gripper_walk_strict(plan_actions: Iterable[PlanAction]) -> bool:
     return True
 
 
-def action_effects_by_source(commands: Sequence[Any]) -> dict:
+def action_effects_by_source(commands: Sequence[Any], scene=None) -> dict:
     """``{(cmd, idx): (reads, writes)}`` for every action."""
     out = {}
     for c, command in enumerate(commands):
-        here = None
-        for i, action in enumerate(getattr(command, "commands", [])):
-            reads, writes, here = _action_effects(action, here)
-            out[(c, i)] = (reads, writes)
+        for i, rw in enumerate(_command_effects(command, scene)):
+            out[(c, i)] = rw
     return out
 
 
 def conflict_order_preserved(plan_actions: Sequence[PlanAction], commands: Sequence[Any],
-                             room_of=None) -> bool:
+                             room_of=None, scene=None) -> bool:
     """Conflicting actions of different commands run in issue order
-    (checked per action, independently of the merger's segment table)."""
-    effects = action_effects_by_source(commands)
+    (checked per action, independently of the merger's segment table).
+    With ``scene`` the check uses the scene graph's semantics: aliases,
+    containment at any depth and typed object kinds."""
+    effects = action_effects_by_source(commands, scene)
 
     def room(place):
         return _norm_location(room_of(place)) if (room_of and place) else None
 
     def overlap(a, b):
-        return a is None or b is None or a == b or room(a) == b or room(b) == a
+        if a is None or b is None or a == b:
+            return True
+        if scene is not None:
+            return a in scene.ancestors(b) or b in scene.ancestors(a)
+        return room(a) == b or room(b) == a
+
+    def kinds(a, b):
+        return a is None or b is None or bool(a & b)
 
     def clash(writes, others):
-        return any(w[0] == o[0] and overlap(w[1], o[1]) for w in writes for o in others)
+        return any(w[0] == o[0] and kinds(w[2], o[2]) and overlap(w[1], o[1])
+                   for w in writes for o in others)
 
     seq = [(pa.source_cmd, pa.source_idx) for pa in plan_actions]
     for i, (ci, ai) in enumerate(seq):
@@ -197,6 +206,10 @@ def merge_kwargs(sc: dict) -> dict:
         kwargs["room_of"] = make_room_of(sc["rooms"])
     if "dependencies" in sc:
         kwargs["dependencies"] = bool(sc["dependencies"])
+    if "scene" in sc:
+        kwargs["scene"] = SceneGraph.from_dict(sc["scene"])
+    if "planner" in sc:
+        kwargs["planner"] = sc["planner"]
     return kwargs
 
 
@@ -232,7 +245,7 @@ def describe_plan(plan: InterleavedPlan) -> str:
 
 
 def evaluate_expectations(
-    plan: InterleavedPlan, commands: Sequence[Any], expect: dict, room_of=None
+    plan: InterleavedPlan, commands: Sequence[Any], expect: dict, room_of=None, scene=None
 ) -> Tuple[bool, List[str]]:
     """Run the declarative checks in ``expect`` against a merged ``plan``.
 
@@ -367,6 +380,13 @@ def evaluate_expectations(
         got = conflict_order_preserved(A, commands, room_of)
         if got != expect["conflict_order_preserved"]:
             fail(f"conflict_order_preserved: got {got}")
+    if "scene_conflict_order_preserved" in expect:
+        # Judged with the scene graph's ground truth (aliases, depth, kinds),
+        # whether or not the plan itself was made with it.
+        judge = scene or SceneGraph.from_dict(expect["scene_judge"])
+        got = conflict_order_preserved(A, commands, scene=judge)
+        if got != expect["scene_conflict_order_preserved"]:
+            fail(f"scene_conflict_order_preserved: got {got}")
 
     if "fallback_size" in expect and len(plan.fallback) != expect["fallback_size"]:
         fail(f"fallback_size: got {len(plan.fallback)}")

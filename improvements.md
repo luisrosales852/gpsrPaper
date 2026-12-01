@@ -6,6 +6,122 @@ Changes made in `gpsrPaper/gpsr_merger/merger.py` that are **not yet in
 
 ---
 
+## 4. Escort-aware go_to collapse, nearest-eligible planner, scene-graph follow-ups — 2026-12-01
+
+### Bug fix: a guide or follow moved the robot, but the collapse forgot
+
+`_collapse_redundant_go_tos` dropped a `go_to X` whenever the previous
+`go_to` was also X, even if a `guide_person_to` / `follow_person_until` in
+between had taken the robot elsewhere. The next command's work then ran at the
+escort's destination. Example (`escort_breaks_go_to_collapse`): A guides Jane
+from the couch to the kitchen, B counts cups at the couch; B's `go_to(couch)`
+was removed and the count ran in the kitchen. On 2,000 random GPSR-shaped
+batches the old merger dropped a needed `go_to` in **392 (19.6 %)**. Now an
+escort sets the robot's place to its destination (or unknown if none).
+Scenario `shared_start_first_command_goto_protected` had pinned the buggy plan;
+its expectation is corrected. **Port this to home2 first: it is a wrong-place
+execution on the robot, independent of the paper.** (The paper branch's exit
+locations fix the *cost*; check its collapse too.)
+
+### Nearest-eligible planner
+
+`merge(..., planner="greedy")` takes the nearest eligible segment each step,
+under the same prefix, gripper and dependency rules as the DP. It is the
+paper's baseline, and the DP now falls back to it above `_STATE_CAP` instead
+of to issue order. On 300 random batches it was worse than the DP in 136, by
+7.6 % on average and 44.1 % at most (`tests/test_dependencies.py`).
+`planner="sequential"` gives issue order.
+
+### Scene-graph follow-ups (only with `scene=`)
+
+* Back-to-back `go_to`s to aliases of one node collapse ("dining table" then
+  "kitchen table").
+* People are keyed by name when the command found them by name:
+  `(people, place, {"jane"})`. Guiding Jane no longer orders a search for Bob
+  at the same couch; an attribute search ("the person waving") still matches
+  anyone. Scenarios `scene_people_*`, `scene_same_person_still_conflicts`.
+* Objects named in a prefix with no `go_to` already keep their kinds (the
+  place is unknown, the kinds are not), so they no longer conflict with
+  unrelated categories. Locating them further needs the paper branch's
+  instruction-point anchoring; not done here.
+
+### Sim: reports read only their own command's results
+
+`say_with_context` with no `previous_command_info` fell back to the last two
+results of **any** command. In the merged `showcase_all_leaves` run that made
+command 1's fruit report cite "dishwasher", command 3's follow result. Results
+are now kept per source command, without navigation echoes.
+`test_reports_use_only_their_own_commands_results` fails on the old code.
+Check whether home2's `say_with_context` has the same fallback.
+
+---
+
+## 3. Scene-graph dependencies (optional) — 2026-12-01
+
+### What changed and why
+
+The place-only dependency model (§2) has two blind spots and one source of
+waste:
+
+* **Aliases are missed.** "dining table" and "kitchen table" are one piece of
+  furniture, but name matching sees two places, so a count can run before an
+  earlier command's pick on that table: a wrong answer, not just extra travel.
+  The apartment itself has this case (`side_table` / `side_tables`,
+  `start` / `start_location`).
+* **Containment is one level deep.** `room_of` can say the shelf is in the
+  kitchen, or that it is part of the counter, but not both, so "count the cups
+  on the counter" vs "pick a cup from the counter shelf" is missed.
+* **Everything at a place conflicts.** "pick an apple" and "count the cups"
+  at the same table are ordered although they touch disjoint objects, and
+  every `count` reads both people and objects.
+
+`merge(..., scene=...)` takes an optional scene graph
+(`gpsr_merger/scene_graph.py`, stdlib only) and uses it instead of `room_of`:
+
+| | place-only (`room_of`) | scene graph |
+|---|---|---|
+| place names | lowercase, `_` → space | aliases, plurals, leading articles → one node |
+| containment | one level (`room_of`) | any depth (`house > kitchen > counter > shelf`) |
+| object state | `(objects, place)` | `(objects, place, kinds)`; `fruit` ⊇ `apple` |
+| `count` | reads people **and** objects | reads people *or* objects by its target |
+| unknown name | its own place | overlaps every place (an unresolved alias could be anything) |
+
+A state variable is now `(domain, place, kinds)`, with `kinds = None` meaning
+"any object"; without a scene graph it is always `None`, so the old behaviour
+is unchanged (checked: 0 of 6,000 random plans differ from the previous
+merger). `place_object` inherits the kinds of the object the same command
+picked. People stay keyed by place only.
+
+### Measured
+
+`tests/test_scene_graph.py`, 3-command batches whose place names include
+aliases and nested furniture, with the scene graph as ground truth. Five seeds
+× 1,000 batches:
+
+* place-only planning broke ground-truth conflict order in **216 / 5,000
+  (4.3 %)** batches; the scene-graph planner in **0** (asserted);
+* cross-command orderings imposed: **2,672 → 1,612 (−40 %)** — fewer in 1,253
+  batches, more in 391 (the aliases and nested places place-only missed);
+* mean planned travel **18.57 → 18.37 m (−1.1 %)**.
+
+The 4.3 % depends on how often the generator uses aliases; it is a property of
+this test, not of competition batches. Both sim showcases share no places, so
+their plans are unchanged with `--scene-graph`.
+
+### API
+
+```python
+merge(commands, ..., room_of=None,
+      scene=None)   # SceneGraph or any object with place / contains /
+                    # object_extension / target_domain; supersedes room_of
+```
+
+On the robot the graph can be built from the arena data the GPSR generator
+already uses (rooms → placement locations, object → category), plus the
+team's alias list.
+
+---
+
 ## 2. Cross-command dependencies — 2026-11-12
 
 ### What changed and why

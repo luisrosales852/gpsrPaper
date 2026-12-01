@@ -75,7 +75,8 @@ Locator = Callable[[str], Optional[Tuple[float, float]]]
 DistanceFn = Callable[[Optional[str], str], Optional[float]]
 # location name -> containing room ("couch" -> "living room"), or None.
 RoomFn = Callable[[str], Optional[str]]
-_Var = Tuple[str, Optional[str]]  # (domain, place)
+# (domain, place, object kinds / person names, or None for any)
+_Var = Tuple[str, Optional[str], Optional[FrozenSet[str]]]
 
 
 @dataclass
@@ -135,7 +136,9 @@ def _decompose(cmd_idx: int, command: Any) -> List[_Segment]:
 
 # State is keyed by place, not by name: the parser names objects and people
 # inconsistently across commands, but every action has a place. A place None
-# (unknown) overlaps every place.
+# (unknown) overlaps every place. With a scene graph (``merge(scene=...)``)
+# object state is also keyed by the set of object kinds an action can touch,
+# so ``pick cup`` and ``count apples`` at one counter no longer conflict.
 _OBJECTS = "objects"
 _PEOPLE = "people"
 
@@ -158,6 +161,12 @@ _ESCORT_DESTINATION = {
     "follow_person_until": "destination",
     "guide_person_to": "destination_room",
 }
+# Which argument names the objects an action touches (scene graph only).
+_OBJECT_TERM = {
+    "pick_object": "object_to_pick",
+    "count": "target_to_count",
+    "get_visual_info": "object_category",
+}
 
 
 def _norm_location(loc: Any) -> Optional[str]:
@@ -167,31 +176,92 @@ def _norm_location(loc: Any) -> Optional[str]:
     return loc or None
 
 
-def _action_effects(action: Any, here: Optional[str]) -> Tuple[set, set, Optional[str]]:
-    """``(reads, writes, here_after)`` for one action performed at ``here``."""
+def _resolve_place(name: Any, scene: Any) -> Optional[str]:
+    """Normalised name, or the scene graph's node (None if the graph does not
+    know it: an unresolved alias may be any place, so it overlaps every place)."""
+    if scene is None:
+        return _norm_location(name)
+    return scene.place(name) if isinstance(name, str) else None
+
+
+def _person_key(name: Any) -> Optional[FrozenSet[str]]:
+    if not isinstance(name, str) or not name.strip():
+        return None
+    return frozenset({" ".join(name.lower().split())})
+
+
+def _action_effects(
+    action: Any, here: Optional[str], scene: Any = None, state: Optional[dict] = None
+) -> Tuple[set, set, Optional[str]]:
+    """``(reads, writes, here_after)`` for one action performed at ``here``.
+
+    A state variable is ``(domain, place, ids)``: ``ids`` is the set of object
+    kinds (objects) or person names (people) touched, or None for "any". It is
+    always None without a scene graph. ``state`` carries what the command has
+    in hand across its actions (``held``: kinds of the object it picked;
+    ``person``: the person it found by name) and is updated in place.
+    """
+    st = state if state is not None else {}
     kind = _kind(action)
     if kind == "go_to":
-        return set(), set(), _norm_location(getattr(action, "location_to_go", None))
+        return set(), set(), _resolve_place(getattr(action, "location_to_go", None), scene)
     read_domains, write_domains = _EFFECTS.get(kind, (set(), set()))
-    reads = {(d, here) for d in read_domains}
-    writes = {(d, here) for d in write_domains}
+    obj: Optional[FrozenSet[str]] = None
+    who: Optional[FrozenSet[str]] = None
+    if scene is not None:
+        term = getattr(action, _OBJECT_TERM[kind], None) if kind in _OBJECT_TERM else None
+        if kind == "count":
+            domain = scene.target_domain(term)
+            if domain is not None:
+                read_domains = {domain}
+            obj = scene.object_extension(term) if domain == _OBJECTS else None
+        elif kind in _OBJECT_TERM:
+            obj = scene.object_extension(term)
+        elif kind == "place_object":
+            obj = st.get("held")
+        if kind == "pick_object":
+            st["held"] = obj
+        elif kind in ("place_object", "give_object"):
+            st["held"] = None
+        # People: an attribute search could match anyone; a name pins one.
+        if kind == "find_person_by_name":
+            st["person"] = _person_key(getattr(action, "name", None))
+        elif kind == "find_person":
+            st["person"] = None
+        if kind != "count":
+            who = st.get("person")
+
+    def var(d: str) -> _Var:
+        return (d, here, obj if d == _OBJECTS else who)
+
+    reads = {var(d) for d in read_domains}
+    writes = {var(d) for d in write_domains}
     here_after = here
     if kind in _ESCORT_DESTINATION:
-        here_after = _norm_location(getattr(action, _ESCORT_DESTINATION[kind], None))
-        writes.add((_PEOPLE, here_after))
+        here_after = _resolve_place(getattr(action, _ESCORT_DESTINATION[kind], None), scene)
+        writes.add((_PEOPLE, here_after, who))
     return reads, writes, here_after
 
 
-def _annotate_effects(segments: Sequence[_Segment], command: Any) -> None:
-    actions = list(getattr(command, "commands", []))
+def _command_effects(command: Any, scene: Any = None) -> List[Tuple[set, set]]:
+    """``[(reads, writes), ...]`` for every action of a command, in order."""
+    out = []
     here: Optional[str] = None
+    state: dict = {}
+    for action in getattr(command, "commands", []):
+        r, w, here = _action_effects(action, here, scene, state)
+        out.append((r, w))
+    return out
+
+
+def _annotate_effects(segments: Sequence[_Segment], command: Any, scene: Any = None) -> None:
+    effects = _command_effects(command, scene)
     for seg in segments:
         reads: set = set()
         writes: set = set()
         for i in seg.indices:
-            r, w, here = _action_effects(actions[i], here)
-            reads |= r
-            writes |= w
+            reads |= effects[i][0]
+            writes |= effects[i][1]
         seg.reads = frozenset(reads)
         seg.writes = frozenset(writes)
 
@@ -209,21 +279,55 @@ def _places_overlap(a: Optional[str], b: Optional[str], room: Dict[str, Optional
     return room.get(a) == b or room.get(b) == a
 
 
-def _interferes(s: _Segment, t: _Segment, room: Dict[str, Optional[str]]) -> bool:
-    def clash(writes: FrozenSet[_Var], others: FrozenSet[_Var]) -> bool:
-        return any(
-            w[0] == o[0] and _places_overlap(w[1], o[1], room) for w in writes for o in others
-        )
+OverlapFn = Callable[[Optional[str], Optional[str]], bool]
 
-    return clash(s.writes, t.reads | t.writes) or clash(t.writes, s.reads)
+
+def _place_overlap(
+    segments: Sequence[_Segment], room_of: Optional[RoomFn] = None, scene: Any = None
+) -> OverlapFn:
+    """Place-overlap test: scene containment (any depth) when a scene graph is
+    given, otherwise the one-level ``room_of`` table."""
+    if scene is None:
+        room = _room_table(segments, room_of)
+        return lambda a, b: _places_overlap(a, b, room)
+
+    def overlap(a: Optional[str], b: Optional[str]) -> bool:
+        if a is None or b is None or a == b:
+            return True
+        return scene.contains(a, b) or scene.contains(b, a)
+
+    return overlap
+
+
+def _kinds_overlap(a: Optional[FrozenSet[str]], b: Optional[FrozenSet[str]]) -> bool:
+    return a is None or b is None or bool(a & b)
+
+
+def _vars_clash(writes: FrozenSet[_Var], others: FrozenSet[_Var], overlap: OverlapFn) -> bool:
+    return any(
+        w[0] == o[0] and _kinds_overlap(w[2], o[2]) and overlap(w[1], o[1])
+        for w in writes
+        for o in others
+    )
+
+
+def _interferes(s: _Segment, t: _Segment, overlap: Any) -> bool:
+    if isinstance(overlap, dict):  # legacy room table
+        room = overlap
+        overlap = lambda a, b: _places_overlap(a, b, room)  # noqa: E731
+    return _vars_clash(s.writes, t.reads | t.writes, overlap) or _vars_clash(t.writes, s.reads, overlap)
 
 
 def _build_needs(
     segments_per_cmd: Sequence[Sequence[_Segment]],
-    room: Dict[str, Optional[str]],
+    room: Any,
 ) -> List[List[Tuple[Tuple[int, int], ...]]]:
     """``needs[c][j]`` = ``((d, m), ...)``: segment j of command c waits until
-    an earlier command d (d < c) has done m segments."""
+    an earlier command d (d < c) has done m segments. ``room`` is a place-overlap
+    function (see ``_place_overlap``) or a legacy ``_room_table`` dict."""
+    if isinstance(room, dict):
+        table = room
+        room = lambda a, b: _places_overlap(a, b, table)  # noqa: E731
     needs: List[List[Tuple[Tuple[int, int], ...]]] = []
     for c, segs in enumerate(segments_per_cmd):
         per_cmd = []
@@ -404,6 +508,48 @@ def _optimal_schedule(
     return schedule
 
 
+def _greedy_schedule(
+    segments: Sequence[_Segment],
+    seg_ids: Sequence[Sequence[int]],
+    holding_after: Sequence[Sequence[bool]],
+    distance: DistanceFn,
+    has_origin: bool,
+    needs: Optional[Sequence[Sequence[Sequence[Tuple[int, int]]]]] = None,
+) -> List[int]:
+    """Nearest eligible segment first, under the same eligibility rules as the
+    DP (prefix order, gripper, dependencies). O(M * n) after the cost matrix.
+    Ties go to the lower command index. If it reaches a state with no eligible
+    segment (only possible for malformed batches), it returns issue order."""
+    M = len(segments)
+    if M == 0:
+        return []
+    seed, edge = _cost_matrix(segments, distance, has_origin)
+    n = len(seg_ids)
+    k = [0] * n
+    here = -1
+    schedule: List[int] = []
+    for _ in range(M):
+        holder = _gripper_holder(k, holding_after)
+        best_c, best_cost = -1, float("inf")
+        for c in range(n):
+            if k[c] == len(seg_ids[c]):
+                continue
+            u = seg_ids[c][k[c]]
+            if holder is not None and holder != c and segments[u].ends_holding is not None:
+                continue
+            if needs is not None and any(k[d] < m for d, m in needs[c][k[c]]):
+                continue
+            cost = seed[u] if here < 0 else edge[here][u]
+            if cost < best_cost:
+                best_c, best_cost = c, cost
+        if best_c < 0:
+            return _sequential_schedule(segments)
+        here = seg_ids[best_c][k[best_c]]
+        schedule.append(here)
+        k[best_c] += 1
+    return schedule
+
+
 def _sequential_schedule(segments: Sequence[_Segment]) -> List[int]:
     """Per-command sequential order — feasible by construction (preserves
     each command's prefix and never interleaves across atomic blocks).
@@ -418,6 +564,8 @@ def merge(
     distance: Optional[DistanceFn] = None,
     dependencies: bool = True,
     room_of: Optional[RoomFn] = None,
+    scene: Any = None,
+    planner: str = "dp",
 ) -> InterleavedPlan:
     """Merge N parsed commands into one interleaved plan.
 
@@ -433,7 +581,19 @@ def merge(
     ``dependencies=False`` disables cross-command conflict ordering.
     ``room_of`` maps a location to its room, so a room overlaps the places
     inside it; without it only identical names conflict.
+    ``scene`` is an optional scene graph (``gpsr_merger.scene_graph.SceneGraph``
+    or any object with ``place``, ``contains``, ``object_extension`` and
+    ``target_domain``). It supersedes ``room_of``: names resolve through its
+    aliases, containment has any depth, object state is typed by kind, and a
+    count is routed to people or objects by its target, people are keyed by
+    name where the command names them, and back-to-back ``go_to``s to aliases
+    of one place collapse. Names it does not know overlap every place.
+    ``planner`` is ``"dp"`` (exact; nearest-eligible above ``_STATE_CAP``),
+    ``"greedy"`` (nearest eligible segment, the paper's baseline) or
+    ``"sequential"`` (issue order).
     """
+    if planner not in ("dp", "greedy", "sequential"):
+        raise ValueError(f"unknown planner {planner!r}")
     if distance is None:
         loc_fn: Locator = locator if locator is not None else (lambda _: None)
         distance = _euclidean_distance(loc_fn, origin)
@@ -445,7 +605,7 @@ def merge(
     segments_per_cmd: List[List[_Segment]] = []
     for cmd_idx, command in enumerate(commands):
         per_cmd = _decompose(cmd_idx, command)
-        _annotate_effects(per_cmd, command)
+        _annotate_effects(per_cmd, command, scene)
         segments_per_cmd.append(per_cmd)
         flat_segments.extend(per_cmd)
 
@@ -461,13 +621,17 @@ def merge(
 
     holding_after = _build_holding_after(segments_per_cmd)
     needs = (
-        _build_needs(segments_per_cmd, _room_table(flat_segments, room_of))
+        _build_needs(segments_per_cmd, _place_overlap(flat_segments, room_of, scene))
         if dependencies
         else None
     )
 
-    if _state_count([len(ids) for ids in seg_ids]) > _STATE_CAP:
+    if planner == "sequential":
         schedule = _sequential_schedule(flat_segments)
+    elif planner == "greedy" or _state_count([len(ids) for ids in seg_ids]) > _STATE_CAP:
+        schedule = _greedy_schedule(
+            flat_segments, seg_ids, holding_after, distance, origin is not None, needs
+        )
     else:
         schedule = _optimal_schedule(
             flat_segments,
@@ -485,8 +649,9 @@ def merge(
             action = commands[seg.cmd].commands[ai]
             actions.append(_to_plan_action(action, seg.cmd, ai))
 
-    actions = _collapse_redundant_go_tos(actions)
-    fallback = [_collapse_redundant_go_tos(per) for per in _build_fallback(commands)]
+    same = _same_place(scene)
+    actions = _collapse_redundant_go_tos(actions, same)
+    fallback = [_collapse_redundant_go_tos(per, same) for per in _build_fallback(commands)]
 
     return InterleavedPlan(actions=actions, fallback=fallback)
 
@@ -513,18 +678,41 @@ def _build_fallback(commands: Sequence[Any]) -> List[List[PlanAction]]:
     return out
 
 
+def _same_place(scene: Any) -> Callable[[str, str], bool]:
+    """Equality of two go_to targets: exact names, or one scene node."""
+    if scene is None:
+        return lambda a, b: a == b
+
+    def same(a: str, b: str) -> bool:
+        if a == b:
+            return True
+        na = scene.place(a)
+        return na is not None and na == scene.place(b)
+
+    return same
+
+
 def _collapse_redundant_go_tos(
     actions: Sequence[PlanAction],
+    same: Optional[Callable[[str, str], bool]] = None,
 ) -> List[PlanAction]:
-    """Drop a leading ``go_to X`` whenever the previous action ended at X."""
+    """Drop a leading ``go_to X`` whenever the previous action ended at X
+    (or, with a scene graph, at an alias of X)."""
+    eq = same if same is not None else (lambda a, b: a == b)
     last_loc: Optional[str] = None
     out: List[PlanAction] = []
     for pa in actions:
-        if _kind(pa.action) == "go_to":
+        kind = _kind(pa.action)
+        if kind == "go_to":
             tgt = getattr(pa.action, "location_to_go", None)
-            if tgt is not None and tgt == last_loc:
+            if tgt is not None and last_loc is not None and eq(tgt, last_loc):
                 continue
             if tgt is not None:
                 last_loc = tgt
+        elif kind in _ESCORT_DESTINATION:
+            # An escort moves the robot: it ends at the destination, or
+            # somewhere unknown, never where the escort started.
+            dest = getattr(pa.action, _ESCORT_DESTINATION[kind], None)
+            last_loc = dest if isinstance(dest, str) and dest else None
         out.append(pa)
     return out

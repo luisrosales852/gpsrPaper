@@ -1,0 +1,518 @@
+\documentclass[conference]{IEEEtran}
+% Revised manuscript, rebuilt from the review copy "Interleaving Service-Robot
+% Commands under Execution Failure" (PDF, 5 pages) with the changes from the
+% review applied. Blue = new or changed text. Red = needs a number from a
+% benchmark rerun on the paper branch. Set \finaltrue to drop both markers.
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{url}
+
+\newif\iffinal \finalfalse
+\iffinal
+  \newcommand{\rev}[1]{#1}
+  \newcommand{\todo}[1]{}
+  \newcommand{\tbd}{}
+\else
+  \newcommand{\tbd}{{\color{red}TBD}}
+  \newcommand{\rev}[1]{{\color{blue}#1}}
+  \newcommand{\todo}[1]{{\color{red}[TODO: #1]}}
+\fi
+\newcommand{\figph}[2]{%
+  \fbox{\parbox[c][#1][c]{0.95\linewidth}{\centering\small\textcolor{red}{#2}}}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\one}{\mathbf{1}}
+\newtheorem{proposition}{Proposition}
+
+\begin{document}
+
+\title{Interleaving Service-Robot Commands\\under Execution Failure}
+\author{\IEEEauthorblockN{\todo{authors}}\IEEEauthorblockA{\todo{affiliation}}}
+\maketitle
+
+\begin{abstract}
+Interleaving several commands can save a service robot travel, but reordering
+them can also change a reported answer or lengthen the time an object is
+carried. We formulate interleaving of parsed commands as segment scheduling
+with cross-command dependencies and a single gripper. \rev{Dependencies come
+from read and write sets resolved over a scene graph of places and object
+kinds, so every merged plan is conflict-equivalent to executing the commands
+in the order they were issued.} A dynamic program over command prefixes
+minimizes an additive nominal cost, and a behaviour-tree executor compares
+recovery policies. In a kinematic RoboCup@Home simulation, 16 held-out
+three-command batches were run in two layouts. Without injected faults every
+method completed all goals and returned on time. \rev{Relative to one-by-one
+execution, merging reduced mean elapsed time by 22.9\% and distance by 27.8\%;
+relative to back-to-back issued order, by 14.1\% and 18.8\%. A carrying penalty
+held the rise in gripper occupancy to 14.7\%, against 45.2\% without it.}
+Disabling dependencies produced a wrong count for one batch in both layouts.
+\rev{Under independent per-attempt faults, falling back to sequential
+execution completed more goals than local recovery at every nonzero failure
+rate; a scripted case shows when deferring an observation recovers a goal that
+skipping loses.}
+\end{abstract}
+
+\begin{IEEEkeywords}
+robot task planning, RoboCup@Home, scheduling, execution recovery
+\end{IEEEkeywords}
+
+\section{Introduction}
+A service robot asked to deliver an object and report what is on a nearby
+shelf may be able to make both visits in one trip. The order still matters if
+the delivery changes what should be counted, or if a failed release leaves the
+gripper occupied. The RoboCup@Home General Purpose Service Robot (GPSR)
+challenge motivates this setting~\cite{rulebook}. Under release 2026.2, the
+robot can receive three commands as a batch or one at a time. Successful,
+meaningful interleaving of a batch can earn 200 points
+\rev{(\todo{rulebook section})}. The seven-minute test includes a return to the
+instruction point, with intermediate returns and referee pauses in one-by-one
+mode.
+
+We study scheduling and execution given parsed action sequences. Our
+contributions are \rev{(i) a dependency model over a scene graph that makes
+merged plans conflict-equivalent to issue order (Prop.~\ref{prop:serial})}, (ii) an exact
+scheduling recurrence for the resulting nominal problem, and (iii) a
+comparison of ordering and recovery policies on paired simulations. The
+experiments measure completed goals, travel, execution time, return and
+gripper occupancy. Scripted failures expose the mechanisms of recovery, while
+a randomized sweep measures how often those policies pay off under one fault
+model.
+
+\section{Related Work}
+Language-conditioned robot planners ground instructions in available
+skills~\cite{saycan}, generate task programs~\cite{progprompt}, translate goals
+for classical planning~\cite{llmp}, or generate behaviour trees~\cite{btgenbot}.
+RoboCup@Home systems have used foundation models for parsing, perception and
+task execution~\cite{nimbro,obinata,bode}. PARTNR and EmbodiedBench evaluate
+planning in broader embodied settings~\cite{partnr,embodiedbench}. \rev{SayPlan
+grounds LLM plans in 3D scene graphs~\cite{sayplan}, and Hydra builds such
+graphs online~\cite{hydra}; we use the same room--place--object hierarchy, but
+to decide which actions of different commands commute.} Here we hold the
+parsed actions fixed within each comparison and measure how scheduling and
+recovery change their outcomes.
+
+\rev{Merging separately generated plans is a classical planning problem.
+Foulser, Li and Yang gave a dynamic program over prefixes of several linear
+plans~\cite{foulser92}, and Yang, Nau and Hendler characterized interactions
+under which merging stays tractable~\cite{yang92}. Our recurrence is of the
+same kind; we add travel between locations, a unit-capacity gripper,
+dependencies from shared observations, and execution recovery.} Routing with
+pickup-and-delivery precedence and unit carrying capacity has a long history
+in operations research, including the stacker crane
+problem~\cite{frederickson,savelsbergh}, and our recurrence uses the principle
+of optimality underlying Held--Karp sequencing~\cite{heldkarp}. \rev{The
+correctness notion we adopt for reordering, conflict serializability, comes
+from concurrency control in databases~\cite{papadimitriou79}.}
+
+\section{Problem Formulation}
+\subsection{Commands, locations, and dependencies}
+A batch contains $n$ parsed commands. Each command $c$ is split at
+\code{go\_to} actions into an ordered list $s_{c,1},\dots,s_{c,L_c}$. A segment
+starts with a drive and includes all subsequent actions up to the next
+explicit drive. It has an entry $e(s)$ and a modeled exit $x(s)$. A guide or
+follow with a resolved destination changes the exit used to price the next
+hop; an open-ended follow leaves the true exit unknown, and the planner then
+prices the next hop from the entry. A prefix before the first navigation is
+anchored at the instruction point when a reachable name is available; a
+delayed prefix can then require an inserted drive back to that point.
+
+Each segment has estimated read and write sets $R(s)$ and $W(s)$, the unions
+of the effects of its actions. The shared domains are object populations by
+place, person populations by place, and the robot's current person attention.
+For example, a pick reads and writes the object population at its source, a
+count reads the populations at the observation site, a person search writes
+attention, and an escort can write person populations at both ends.
+
+\rev{\emph{Scene graph.} Names are resolved through a scene graph
+$G=(V,\sqsubseteq_G,\alpha,E)$. Places $V$ form a containment forest
+(house $\sqsupseteq$ room $\sqsupseteq$ furniture $\sqsupseteq$ surface),
+$\alpha$ maps every known spelling of a place to its node, and $E(\tau)$ is the
+set of object kinds a term $\tau$ can denote: a kind denotes itself and a
+category all of its kinds. A name outside $\alpha$ resolves to $\top$ and a
+term outside $E$ to all kinds, so missing knowledge only adds orderings. A
+shared variable is a triple $(d,p,K)$ of domain, place and identities: object
+kinds, or the names of people a command found by name (all people otherwise).
+Two variables overlap,
+\begin{align}
+(d,p,K)\bowtie(d',p',K') \iff{}& d=d' \wedge K\cap K'\neq\varnothing \nonumber\\
+&\wedge (p\sqsubseteq_G p' \vee p'\sqsubseteq_G p),\label{eq:overlap}
+\end{align}
+and a count is routed to people or objects by its target. On the robot, $G$
+is built from the arena data the command generator already uses (rooms,
+placement locations, object categories) plus the team's alias list.} A
+conflict exists if a write of one segment overlaps a read or write of the
+other. Command-local result histories and gripper ownership are managed by the
+executor and scheduler, respectively.
+
+Within a command, segments retain their order. Across commands, conflicts are
+oriented from the earlier-issued command to the later-issued command; their
+transitive closure defines the precedence order $\prec$. For example, if a
+command removes a plate before another command counts plates at that site,
+the count must see the earlier removal.
+
+\rev{\begin{proposition}\label{prop:serial}
+Every linear extension of $\prec$ that respects each command's order is
+conflict-equivalent to issue-order execution: every read observes the same
+writes, so each report and each modeled world effect equals that of the
+sequential run.
+\end{proposition}
+\begin{proof}[Proof sketch]
+Two schedules of the same actions are conflict-equivalent iff they order every
+conflicting pair alike~\cite{papadimitriou79}. Pairs within a command keep
+source order in both; pairs across commands are ordered by $\prec$, which
+agrees with issue order by construction.
+\end{proof}
+The guarantee is relative to the effect model and to place and object
+resolution; Sec.~\ref{sec:limits} lists where those can be wrong.}
+
+\subsection{Feasible schedules and nominal cost}
+A candidate schedule is a linear extension of $\prec$. We assume well-formed
+source commands: each pick requires an empty gripper and each release uses the
+object acquired for that command, with any initial holder supplied
+explicitly. While command $c$ holds an object, another command may execute a
+segment only if it has no gripper action. The last acquire or release in a
+segment determines its outgoing holding state.
+
+Let $d(x,e)$ be the modeled path length from the current pose $x$ to the next
+entry $e$, and $v$ the nominal speed. Schedules are ranked in
+distance-equivalent units with the stage cost
+\begin{align}
+g(x,h,s)={}&d(x,e(s))+\kappa I(x,s) \nonumber\\
+&+\lambda\big[\one_{h\neq\varnothing}\,d(x,e(s))+H(s,h)\big].\label{eq:cost}
+\end{align}
+Here $I(x,s)$ indicates a reachable positive-distance hop, $\kappa$ is a fixed
+navigation overhead in metre-equivalent units, and $H(s,h)$ is the modeled
+escort distance while holding plus $v$ times the occupied duration of
+within-segment skills. Baseline stationary durations and known escort
+distances are fixed across orderings in this model; the objective charges
+their contribution to carrying exposure. With $\lambda=\kappa=0$, ranking uses
+only the distance between segment stops. \rev{Unless stated otherwise, results
+use $\lambda=1$ and $\kappa=1.1$\,m (2\,s at 0.55\,m/s).} \todo{confirm that
+Table~I's Merged row was run with these values; it currently matches the
+$\lambda=0$ ablation row.}
+
+\section{Scheduling and Recovery}
+\subsection{Dynamic program over progress vectors}
+A state $(\mathbf{k},\ell)$ records the completed prefix length $k_c$ of every
+command and the command $\ell$ that executed the last segment. Let $\mathbf{e}_c$
+be the unit vector for command $c$. The start $(\mathbf{0},0)$ has pose $p_0$;
+later poses are the modeled exit of the last segment. The executed set is
+exactly $\{s_{c,j}: j\le k_c\}$, which identifies the satisfied cross-command
+predecessors, and each prefix determines its command's holding state; capacity
+leaves at most one holder $h(\mathbf{k})$. Let $E(\mathbf{k})$ contain the
+commands whose next segment is available by precedence and the gripper rule.
+With $x$ the state's pose and $h$ its holder,
+\begin{equation}
+V(\mathbf{k},\ell)=\min_{c\in E(\mathbf{k})}\big[g(x,h,s_{c,k_c+1})+V(\mathbf{k}+\mathbf{e}_c,c)\big].\label{eq:dp}
+\end{equation}
+The terminal value $V(\mathbf{L},\ell)$ is zero or the cost of the return from
+that state; an unfinished state with no successors has infinite cost.
+
+\begin{proposition}\label{prop:dp}
+For feasible well-formed inputs, Eq.~\eqref{eq:dp} yields a minimum-cost complete
+schedule over the modeled segments for any additive stage cost determined by
+the state and the next segment, with a terminal cost determined by the final
+state.
+\end{proposition}
+\begin{proof}
+Any two reachable histories at the same state have the same executed
+prefixes, remaining segments, holder and modeled location, hence the same
+one-step decisions and continuation costs. Every transition increments
+$\sum_c k_c$; induction from the terminal layer establishes the recurrence.
+\end{proof}
+
+With $P=\prod_c(L_c+1)$ prefixes there are at most $1+n(P-1)$ states and
+$O(n^2P)$ transitions. With three commands of four segments each, $P=125$ and
+the bound is 375 states, against $2^{12}\cdot 12=49{,}152$ for a subset
+representation over $M=12$ segments. \rev{Above a 200{,}000-state cap the
+planner switches to nearest-eligible selection under the same eligibility
+rules, rather than to issue order.} Exactness applies within the cap, to the
+segment boundaries and to the modeled costs. A fixed terminal bit can
+constrain the schedule to interleave, or to complete whole commands
+consecutively; it is set when one command advances while another has a proper
+nonempty executed prefix.
+
+\subsection{Behaviour-tree execution}
+The Python executor uses py\_trees~\cite{pytrees}. Each emitted action retains
+its source command and action indices, and reports read only earlier results
+of their own command. The executor checks the expected work site and requires
+evidence of an occupied gripper and the matching owner for a release; an
+occupied or uncertain gripper blocks another pick. Shared drives are retained
+when surviving work requires them. \rev{Table~\ref{tab:policies} summarizes the
+recovery policies.} Simulated work, recovery and return share a 420\,s
+deadline, and admission of deferred work uses an estimate of the required
+travel, skills, reporting and return.
+
+\begin{table}[t]
+\centering\rev{
+\caption{Recovery policies after an exhausted failure.}\label{tab:policies}
+\small
+\begin{tabular}{@{}p{0.27\linewidth}p{0.63\linewidth}@{}}
+\toprule
+Policy & Action \\ \midrule
+Sequential fallback & Resume unfinished work in issue order, holder first \\
+Skip-only & Drop the failed information action and its dependents; continue in merged order \\
+Skip-and-defer & As skip-only, plus a later revisit if the site and prerequisites can be restored and time permits \\
++ replanning & As skip-and-defer; after a non-navigation failure, re-plan unfinished work from the current pose and gripper \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}\par\footnotesize Local policies retry information skills once. \todo{state fallback's retry count.}}
+\end{table}
+
+\section{Evaluation Setup}
+\textbf{Batches and environments.} The evaluation uses eight checked-in
+triples and 16 held-out triples with disjoint original utterance sets,
+generated with the official CommandGenerator~\cite{cmdgen} (revision fa8b9ad,
+seed 20261127) and a deterministic grammar adapter covering four families:
+count and report, escort, placement and named handover. Replays start from
+parsed actions. The simulator uses open and partitioned variants of one
+apartment, executes kinematic skills with hand-set durations, renders with
+MuJoCo~\cite{mujoco}, and routes on a visibility graph. \todo{scale to
+$\geq$300 generated batches and a second floor plan.}
+
+\textbf{Pairing and baselines.} Issued order executes the parsed batch back to
+back; one-by-one adds intermediate returns; nearest eligible greedily picks
+the next segment. These and the travel-only DP use skip-only for the ordering
+comparison. In the recovery comparison all policies start from the same
+merged plan. The sweep uses failure probabilities of 0, 10, 20 and 40\% per
+modeled skill attempt, five repeats per batch, layout and rate, with draws
+keyed by batch, layout, repeat, source action, skill and attempt number. These
+settings yield 6,720 method runs \rev{over seven policies: \todo{list them}}.
+\rev{Nominal runs are deterministic, so their repeats coincide.} The
+independent unit for uncertainty is the base batch.
+
+\textbf{Outcome checks.} A placement, handover or escort is checked against the
+requested outcome using final poses and goal-specific evidence. A count report
+must match the answer implied by issue order and the earlier commands' actual
+mutations, and be delivered at the instruction point. An unfinished command
+can earn half a unit for verified intermediate progress; we report full goals
+separately. Elapsed time and distance include the return or the portion
+completed before cutoff.
+
+\section{Results}
+\subsection{Nominal ordering}
+All ordering policies completed every goal and returned on time without
+injected faults (Table~\ref{tab:nominal}). On the 16 held-out batches,
+\rev{merging reduced mean elapsed time by 22.9\% and distance by 27.8\%
+relative to one-by-one execution}, and by 14.1\% (95\% interval 7.9--19.8\%)
+and 18.8\% (11.5--25.3\%) relative to issued order; on the checked-in batches
+by 8.5\% and 11.1\% relative to issued order. \rev{The exact DP saved 4.7\% time
+and 6.8\% distance over nearest-eligible selection.} Each percentage is the
+difference in method means divided by the baseline mean; intervals come from a
+paired percentile bootstrap over the 16 base batches (10,000 resamples).
+Across held-out batches, elapsed time ranged from 15.3\% longer to 36.7\%
+shorter than issued order.
+
+A shorter route can spend longer carrying when the robot performs independent
+work between a pick and its release. \rev{Without a carrying penalty
+($\lambda=0$), mean gripper occupancy rose 45.2\% over issued order
+(20.2--81.5\%); with $\lambda=1$ it rose 14.7\% for 0.4\,s more mean time
+(Table~\ref{tab:ablation}).} \todo{bootstrap interval for the $\lambda=1$
+figure; a short $\lambda$ sweep (time vs.\ holding).}
+
+\begin{table*}[t]
+\centering
+\caption{No-fault means per run. Every method returned on time and completed
+all 240 checked-in and 480 held-out goals.}\label{tab:nominal}
+\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+& \multicolumn{3}{c}{Checked-in} & \multicolumn{3}{c}{Held-out}\\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+Ordering & Time & Dist. & Hold & Time & Dist. & Hold \\
+& (s) & (m) & (s) & (s) & (m) & (s) \\ \midrule
+One-by-one       & 129.3 & 46.9 & 17.6 & 133.3 & 49.2 & 18.4 \\
+Issued order     & 114.3 & 40.7 & 17.6 & 119.6 & 43.7 & 18.4 \\
+Nearest eligible & 110.2 & 39.0 & 27.0 & 107.9 & 38.1 & 28.5 \\
+Merged \rev{($\lambda=0$)} & 104.6 & 36.2 & 30.4 & 102.8 & 35.5 & 26.8 \\
+\rev{Merged ($\lambda=1$)} & \tbd & \tbd & \tbd & 103.2 & \tbd & 21.1 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Recovery under scripted and randomized faults}
+Seven paired fixtures isolate specific failure modes (Table~\ref{tab:scripted}).
+With a recoverable shirt-colour observation failure, a deferred revisit
+recovered the third goal; it took 33.7\% longer than skip-only and 7.7\% less
+time than fallback. With a persistent fault, the revisit took 31.9\% longer
+than skip-only without recovering a goal. All policies finished three goals in
+the nominal and transient-failure fixtures and two in the failed-pick fixture.
+After the failed release, all policies completed one goal and earned 0.5
+partial units, since the occupied gripper blocked a later pick. In the
+deadline fixture, with 300\,s already elapsed, both local policies finished
+two goals and returned at 400.8\,s, while sequential fallback finished two
+goals and 0.5 partial units but did not return by 420\,s.
+
+In the randomized sweep, fallback solved more goals than skip-and-defer at
+each nonzero rate in both sets (Fig.~\ref{fig:sweep}). At 20\% on the held-out
+set, fallback solved 400/480 and skip-and-defer 332/480, the same as
+skip-only: 0.425 more goals per run for 4.6\% more time. Residual replanning
+reduced mean time by 4.5\% and completion to 313/480. \rev{Under this fault
+model each attempt succeeds independently, so a policy that makes more
+attempts completes more goals, and the deadline rarely binds (runs average
+about 100 of 420\,s). The sweep therefore measures attempt budget more than
+recovery quality; the scripted fixtures show the opposite ranking when a
+failure persists or time is short.} \todo{rerun with (a) a persistent-fault
+model (per-target latent absence), (b) equal retry budgets with attempts per
+goal reported, (c) a binding deadline; per-fault-type breakdown of the
+replanning loss.} Every method returned by the deadline, and the gripper and
+report-provenance audits flagged zero events.
+
+\begin{figure}[t]
+\centering
+\IfFileExists{fig_recovery_sweep.pdf}{%
+  \includegraphics[width=\linewidth]{fig_recovery_sweep.pdf}}{%
+  \figph{3.2cm}{Fig.~1 from the review copy (fig\_recovery\_sweep.pdf)}}
+\caption{Completed goals per run under injected skill faults. The four
+policies shown share their initial merged plan. Each held-out point averages
+160 runs per policy and each checked-in point 80. Skip-only and skip-and-defer
+nearly overlap.}\label{fig:sweep}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Selected scripted recovery contrasts: full goals / elapsed seconds,
+including return when completed.}\label{tab:scripted}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Fault & Fallback & Skip-only & Skip-and-defer \\ \midrule
+Recoverable miss & 3 / 145.9 & 2 / 100.8 & 3 / 134.7 \\
+Persistent miss  & 2 / 125.5 & 2 / 100.8 & 2 / 132.9 \\
+\rev{Deadline}   & 2 / 420.0$^{*}$ & 2 / 400.8 & 2 / 400.8 \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}\par\footnotesize $^{*}$Return incomplete at the deadline.
+\end{table}
+
+\subsection{Dependencies and carrying exposure}
+The nominal ablation varied one planner setting at a time across 48
+batch--layout pairs per variant, with the same execution router and skip-only
+recovery. Disabling dependencies let an otherwise successful report say one
+plate where the issue-order answer was zero after the earlier pick, in one
+distinct batch in both layouts (Table~\ref{tab:ablation}). \rev{Dependencies
+cost 3.5\% in mean time (103.2 vs.\ 99.7\,s). On \todo{N} randomized batches,
+travel-only planning broke conflict order in \todo{x\%} and produced a wrong
+answer in \todo{y\%}.} Using the carrying penalty reduced mean gripper
+occupancy by 21.2\% relative to a zero penalty with a small increase in time
+and distance; on the checked-in set by 38.1\%, with all 48 goals completed.
+Its effect on physical failure rates requires calibration.
+
+\rev{The scene graph changes which pairs conflict. In a randomized test with
+aliased and nested place names, place-only matching broke ground-truth
+conflict order in 216 of 5,000 batches and the scene-graph model in none,
+while imposing 40\% fewer cross-command orderings.} \todo{scene-graph row in
+Table~\ref{tab:ablation} from the benchmark.}
+
+\begin{table}[t]
+\centering
+\caption{Held-out nominal ablation, 32 runs per variant, all returned. Time
+and holding are means in seconds.}\label{tab:ablation}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Planner variant & Goals & Time & Holding \\ \midrule
+Reference ($\lambda=1$, $\kappa=1.1$\,m) & 96/96 & 103.2 & 21.1 \\
+Without dependencies           & 94/96 & 99.7  & 20.8 \\
+Euclidean planner distance     & 96/96 & 103.2 & 21.4 \\
+Zero navigation overhead       & 96/96 & 103.2 & 21.1 \\
+Zero holding penalty           & 96/96 & 102.8 & 26.8 \\
+Without stationary holding cost & 96/96 & 103.0 & 22.8 \\
+\rev{Scene-graph dependencies} & \tbd & \tbd & \tbd \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Interleaving for the bonus}
+Forcing the interleaving bit produced a shorter planned route than the best
+feasible whole-command ordering in 8 of 16 checked-in batch--layout pairs;
+planned distance ranged from 30.5\% shorter to 25.3\% farther. Under nominal
+execution, the unrestricted merger satisfied the simulation's bonus proxy in 8
+of 16 checked-in and 22 of 32 held-out pairs. The proxy requires three
+completed goals, an on-time return, successful work interleaved across
+commands, and a time or distance saving against a completed issued-order run.
+\rev{Because a forced interleave costs seconds but can earn 200 points, the
+score-optimal choice depends on remaining time:} \todo{short score-aware
+analysis of when to set the bit.}
+
+\subsection{Planner checks and latency}
+The planner passed all 64 declarative scenarios, and the test suite includes
+comparisons against independent nominal-ordering oracles plus fixtures for
+dependencies, recovery and deadlines. On the robot's Jetson AGX Orin the
+port's p95 latency was 0.25--0.31\,ms on five-segment batches and 1.77\,ms on
+a 12-segment stress case (historical subset planner: 0.13\,ms and 13.6\,ms);
+\rev{both are negligible against a 420\,s test.} \rev{Code and data:
+\todo{gpsrPaper commit}; Home2 revisions c5728e60 and 92800e8a.}
+
+\section{Discussion and Limitations}\label{sec:limits}
+The ordering comparison shows a mean saving with the same goals under nominal
+conditions, and the occupancy result supports including exposure when
+selecting a route. The dependency ablation shows why skill status alone can
+miss changes in meaning. \rev{The guarantee of Prop.~\ref{prop:serial} holds only for modeled
+effects: names outside the scene graph are treated as overlapping everything,
+which is safe but costs freedom, and a wrong graph entry (two different places
+merged, or a mis-categorized object) can hide a conflict.} An open-ended
+follow can invalidate the assumed exit and its person dependencies. A
+malformed batch with two unreleased picks can reach the fallback even though
+that plan is infeasible; the execution guard blocks the competing pick when it
+detects an occupied gripper.
+
+Under the benchmark's attempt model, fallback can make more attempts after
+resumption, and each attempt can independently succeed; a persistently
+missing object or person behaves differently, as the scripted cases show. The
+two layouts share an apartment, the four sampled families cover a subset of
+GPSR, and most runs have ample time. Skills use kinematic execution and
+modeled durations, and the live adapter calls skills synchronously, so
+checking a budget at dispatch does not bound cancellation of an outstanding
+call. Physical calibration, live path lookups and execution traces would
+extend these comparisons to competition conditions.
+
+\section{Conclusion}
+Dependency-aware interleaving of parsed service-robot commands reduced
+nominal travel and execution time while preserving goal completion, and
+\rev{merged plans are conflict-equivalent to issue order with respect to the
+modeled effects.} The carrying penalty reduced gripper occupancy at a small
+time cost. \rev{Under independent faults, falling back to sequential
+execution after a failure completed the most goals; targeted revisits paid off
+only for recoverable misses.}
+
+\appendix
+\rev{\emph{Deadline planner.} A deterministic planner over time bins can choose
+which pending goals to finish before returning. In a two-job fixture with 25\,s
+left, it chose to report an already-obtained observation (14\,s) over
+delivering a held object (27\,s); it agreed with exhaustive ordered-subset
+enumeration for every integer budget from 0 to 45\,s at 1\,s and 5\,s
+resolution.
+
+\emph{Stochastic sensitivity.} Backward induction in a finite stochastic
+segment model (reward 120\,s-equivalent per goal, half per partial) bounded the
+loss of decisions chosen under nominal outcomes: zero at 0 and 10\%, at most
+0.020 at 20\%, and a mean of 0.56 (maximum 2.46) s-equivalent at 40\%.}
+
+\begin{thebibliography}{99}
+\bibitem{rulebook} RoboCup@Home Technical Committee, ``RoboCup@Home rulebook,'' release 2026.2. [Online]. Available: \url{https://github.com/RoboCupAtHome/RuleBook/releases/tag/2026.2}
+\bibitem{saycan} M.~Ahn \emph{et al.}, ``Do as I can, not as I say: Grounding language in robotic affordances,'' arXiv:2204.01691, 2022.
+\bibitem{progprompt} I.~Singh \emph{et al.}, ``ProgPrompt: Generating situated robot task plans using large language models,'' in \emph{Proc. ICRA}, 2023.
+\bibitem{llmp} B.~Liu \emph{et al.}, ``LLM+P: Empowering large language models with optimal planning proficiency,'' arXiv:2304.11477, 2023.
+\bibitem{btgenbot} R.~A. Izzo, G.~Bardaro, and M.~Matteucci, ``BTGenBot: Behavior tree generation for robotic tasks with lightweight LLMs,'' arXiv:2403.12761, 2024.
+\bibitem{nimbro} R.~Memmesheimer \emph{et al.}, ``RoboCup@Home 2024 OPL winner NimbRo,'' arXiv:2412.14989, 2024.
+\bibitem{obinata} Y.~Obinata \emph{et al.}, ``Foundation model based open vocabulary task planning and executive system for general purpose service robots,'' arXiv:2308.03357, 2023.
+\bibitem{bode} J.~Bode, B.~P\"atzold, R.~Memmesheimer, and S.~Behnke, ``A comparison of prompt engineering techniques for task planning and execution in service robotics,'' arXiv:2410.22997, 2024.
+\bibitem{partnr} M.~Chang \emph{et al.}, ``PARTNR: A benchmark for planning and reasoning in embodied multi-agent tasks,'' arXiv:2411.00081, 2024.
+\bibitem{embodiedbench} R.~Yang \emph{et al.}, ``EmbodiedBench,'' arXiv:2502.09560, 2025.
+\bibitem{sayplan} K.~Rana, J.~Haviland, S.~Garg, J.~Abou-Chakra, I.~Reid, and N.~S\"underhauf, ``SayPlan: Grounding large language models using 3D scene graphs for scalable robot task planning,'' in \emph{Proc. CoRL}, PMLR 229, 2023.
+\bibitem{hydra} N.~Hughes, Y.~Chang, and L.~Carlone, ``Hydra: A real-time spatial perception system for 3D scene graph construction and optimization,'' in \emph{Proc. RSS}, 2022.
+\bibitem{foulser92} D.~E. Foulser, M.~Li, and Q.~Yang, ``Theory and algorithms for plan merging,'' \emph{Artificial Intelligence}, vol.~57, no.~2--3, pp.~143--181, 1992.
+\bibitem{yang92} Q.~Yang, D.~S. Nau, and J.~Hendler, ``Merging separately generated plans with restricted interactions,'' \emph{Computational Intelligence}, vol.~8, no.~2, 1992.
+\bibitem{papadimitriou79} C.~H. Papadimitriou, ``The serializability of concurrent database updates,'' \emph{J. ACM}, vol.~26, no.~4, pp.~631--653, 1979.
+\bibitem{frederickson} G.~N. Frederickson, M.~S. Hecht, and C.~E. Kim, ``Approximation algorithms for some routing problems,'' \emph{SIAM J. Comput.}, vol.~7, no.~2, pp.~178--193, 1978.
+\bibitem{savelsbergh} M.~W.~P. Savelsbergh and M.~Sol, ``The general pickup and delivery problem,'' \emph{Transp. Sci.}, vol.~29, no.~1, pp.~17--29, 1995.
+\bibitem{heldkarp} M.~Held and R.~M. Karp, ``A dynamic programming approach to sequencing problems,'' \emph{J. SIAM}, vol.~10, no.~1, pp.~196--210, 1962.
+\bibitem{pytrees} Py Trees, Documentation, release 2.2.x. \url{https://py-trees.readthedocs.io/en/release-2.2.x/}
+\bibitem{cmdgen} RoboCup@Home, ``GPSR command generator.'' [Online]. Available: \url{https://github.com/RoboCupAtHome/CommandGenerator}
+\bibitem{mujoco} E.~Todorov, T.~Erez, and Y.~Tassa, ``MuJoCo: A physics engine for model-based control,'' in \emph{Proc. IEEE/RSJ IROS}, 2012.
+\end{thebibliography}
+\end{document}

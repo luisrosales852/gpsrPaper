@@ -131,6 +131,35 @@ class World:
                 return zone["name"]
         return None
 
+    def scene_graph(self):
+        """The apartment as a ``gpsr_merger.scene_graph.SceneGraph``.
+
+        house > zone (room) > location. Locations that share a pose are
+        aliases of one node (``side_tables`` = ``side_table``,
+        ``start_location`` = ``start``). Object kinds are grouped by their
+        ``category``. Only the merger's ``scene=`` hook reads this.
+        """
+        from gpsr_merger.scene_graph import SceneGraph  # sim consumes the contribution
+
+        zone_names = {z["name"] for z in self.zones}
+        parent = {z["name"]: "house" for z in self.zones}
+        aliases = {}
+        by_pose: Dict[Tuple[float, float], str] = {}
+        for name in sorted(self.locations, key=len):
+            if name in zone_names:
+                continue
+            x, y, _ = self.locations[name]
+            key = (round(x, 3), round(y, 3))
+            if key in by_pose:
+                aliases[name] = by_pose[key]
+                continue
+            by_pose[key] = name
+            parent[name] = self.room_of(name) or "house"
+        categories: Dict[str, List[str]] = {}
+        for o in self.objects:
+            categories.setdefault(o.category, []).append(o.kind)
+        return SceneGraph(parent=parent, aliases=aliases, categories=categories)
+
     def pose(self, name: str) -> Optional[Tuple[float, float, float]]:
         """Full (x, y, yaw) target pose for a location name."""
         hit = self.locations.get(name)

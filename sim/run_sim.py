@@ -100,6 +100,12 @@ def planned_cost(actions: Sequence[Any], world: World,
     return total
 
 
+def _scene(world: World, args):
+    """The apartment's scene graph when ``--scene-graph`` is set, else None
+    (rooms-only dependencies, the configuration the paper's numbers use)."""
+    return world.scene_graph() if getattr(args, "scene_graph", False) else None
+
+
 def sequential_plan(plan: InterleavedPlan) -> InterleavedPlan:
     """The per-command baseline, straight out of ``merge()``.
 
@@ -118,7 +124,7 @@ def run_once(sc: dict, mode: str, out_dir: str, args) -> dict:
 
     router = planning_router(world)
     plan = merge(commands, origin=origin, distance=merger_distance(world, router, origin),
-                 room_of=world.room_of)
+                 room_of=world.room_of, scene=_scene(world, args))
     if mode == "sequential":
         exec_plan = sequential_plan(plan)
     else:
@@ -227,6 +233,9 @@ def main() -> int:
     ap.add_argument("--no-video", action="store_true", help="event log only, no rendering")
     ap.add_argument("--print-tree", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="print the merged order and exit")
+    ap.add_argument("--scene-graph", action="store_true",
+                    help="plan dependencies with the apartment's scene graph "
+                         "(aliases, containment, object kinds) instead of rooms only")
     args = ap.parse_args()
 
     sc = load_scenario(args.scenario)
@@ -238,7 +247,7 @@ def main() -> int:
         origin = tuple(sc["origin"]) if sc.get("origin") is not None else None
         router = planning_router(world)
         plan = merge(commands, origin=origin, distance=merger_distance(world, router, origin),
-                 room_of=world.room_of)
+                     room_of=world.room_of, scene=_scene(world, args))
         seq = sequential_plan(plan)
         print(f"scenario: {sc['name']}  ({len(commands)} commands, origin={origin})\n")
         print("MERGED     :", describe_plan(plan))

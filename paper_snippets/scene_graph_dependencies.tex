@@ -1,0 +1,35 @@
+% Drop-in text for Sec. III-A (replaces the sentence beginning
+% "Places overlap when their normalized names match ...") and Table III.
+% Numbers in the table row are placeholders until the benchmark is rerun
+% with --scene-graph on the paper branch.
+
+\paragraph*{Scene graph}
+Place names and object terms are resolved through a scene graph
+$G=(V,\sqsubseteq_G,\alpha,E)$. The nodes $V$ are places ordered by
+containment (house $\sqsupseteq$ room $\sqsupseteq$ furniture
+$\sqsupseteq$ surface), $\alpha$ maps every known spelling of a place to its
+node, and $E(\tau)$ is the set of object kinds a term $\tau$ can denote: a kind
+denotes itself, a category all of its kinds. A name outside $\alpha$ resolves
+to $\top$ and a term outside $E$ to all kinds, so missing knowledge only adds
+orderings. A shared variable is a triple $(d,p,K)$ with domain $d$, place $p$
+and kinds $K$ ($K$ is all kinds for people), and
+\begin{equation}
+(d,p,K)\bowtie(d',p',K') \iff d=d' \wedge
+(p\sqsubseteq_G p' \vee p'\sqsubseteq_G p) \wedge K\cap K'\neq\varnothing .
+\end{equation}
+A count is routed to the person or object domain by its target. A release
+inherits the kinds of the object its command acquired. On the robot, $G$ is
+built from the arena data that the command generator already uses (rooms,
+placement locations and object categories) plus the team's alias list.
+
+\begin{proposition}
+If every conflicting pair of actions from different commands executes in
+issue order, the merged plan is conflict-equivalent to issue-order execution:
+each report and each modeled world effect equals that of the sequential run.
+\end{proposition}
+% Proof sketch: standard conflict-serializability argument
+% (Papadimitriou, J. ACM 1979); the precedence graph is acyclic because every
+% cross-command edge points from an earlier to a later command.
+
+% Table III, extra row (fill from the rerun):
+% Scene-graph dependencies & XX/96 & XX & XX \\

@@ -18,6 +18,7 @@ from gpsr_merger.merger import (  # noqa: E402
     _cost_matrix,
     _decompose,
     _euclidean_distance,
+    _greedy_schedule,
     _optimal_schedule,
     _room_table,
     merge,
@@ -151,8 +152,13 @@ def test_random_batches():
             with_conflicts += 1
             if not conflict_order_preserved(travel_only.actions, commands, room_of):
                 travel_only_broken += 1
-        d_dep = _plan_travel(with_deps, locator, origin)
-        d_free = _plan_travel(travel_only, locator, origin)
+        # Compare the planner's own objective: dependencies only remove
+        # schedules, so they can never make the optimum cheaper. (Summing the
+        # final plan's go_to hops is not that objective once an escort moves
+        # the robot and a later go_to has to be kept.)
+        free = _optimal_schedule(flat, seg_ids, holding_after, distance, True, None)
+        d_dep = _travel(new, flat, distance, True)
+        d_free = _travel(free, flat, distance, True)
         assert d_dep >= d_free - 1e-6, (d_dep, d_free, cmds_json)
         extra_travel.append(d_dep - d_free)
 
@@ -184,7 +190,8 @@ def test_every_scenario_with_dependencies_keeps_conflict_order():
             continue
         commands = build_commands(sc["commands"])
         plan = merge(commands, **kwargs)
-        assert conflict_order_preserved(plan.actions, commands, kwargs.get("room_of")), sc["name"]
+        assert conflict_order_preserved(plan.actions, commands, kwargs.get("room_of"),
+                                        scene=kwargs.get("scene")), sc["name"]
 
 
 def test_conflict_free_showcases_keep_their_plan():
@@ -197,6 +204,29 @@ def test_conflict_free_showcases_keep_their_plan():
         b = merge(commands, origin=origin, dependencies=False)
         key = lambda p: [(x.source_cmd, x.source_idx) for x in p.actions]  # noqa: E731
         assert key(a) == key(b), sc["name"]
+
+
+def test_greedy_is_feasible_and_never_beats_dp():
+    rng = random.Random(SEED + 2)
+    room_of = make_room_of(ROOMS)
+    locator = make_locator(COORDS)
+    gaps = []
+    for _ in range(N_RANDOM):
+        commands = build_commands(_random_batch(rng))
+        origin = (rng.uniform(0, 9), rng.uniform(-3, 3))
+        distance = _euclidean_distance(locator, origin)
+        flat, seg_ids, holding_after, needs = _plan_parts(commands, room_of)
+        dp = _optimal_schedule(flat, seg_ids, holding_after, distance, True, needs)
+        gr = _greedy_schedule(flat, seg_ids, holding_after, distance, True, needs)
+        c_dp, c_gr = _travel(dp, flat, distance, True), _travel(gr, flat, distance, True)
+        assert c_gr >= c_dp - 1e-6, (c_gr, c_dp)
+        plan = merge(commands, locator=locator, origin=origin, room_of=room_of, planner="greedy")
+        if gripper_invariant_holds(plan.actions):
+            _check_invariants(plan, commands, room_of)
+        gaps.append((c_gr - c_dp) / c_dp if c_dp else 0.0)
+    worse = sum(g > 1e-9 for g in gaps)
+    print(f"greedy vs DP: worse in {worse}/{len(gaps)} batches, "
+          f"mean excess {100 * sum(gaps) / len(gaps):.1f}%, max {100 * max(gaps):.1f}%")
 
 
 def test_needs_only_point_at_earlier_commands():
