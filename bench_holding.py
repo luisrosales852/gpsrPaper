@@ -2,7 +2,7 @@
 """Travel vs distance carried as the holding penalty grows (paper's lambda).
 
     python3 bench_holding.py            # plain table
-    python3 bench_holding.py --latex    # rows for main.tex
+    python3 bench_holding.py --latex    # LaTeX table rows
 """
 
 import argparse

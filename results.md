@@ -330,7 +330,7 @@ Use a new JSONL `trial_log_file` per run. Record the physical trial boundary and
 
 The historical runtime module accepts only coordinates and origin. Use those options for both planners in the direct timing comparison. Run the deployed cost settings on the port as a separate measurement. The current node records the configured Nav2-path flag. Measuring service readiness, unresolved legs, and lookup overhead needs a separate trace. The plan-ready log follows ROS confirmation and parsing, so use synchronized audio to locate end of speech.
 
-Use the simulation results for the recovery table, paired ordering comparison and failure-rate figure in `main.tex`. The remaining physical and speech rows need their respective measurements. PDDL and LLM comparison rows require an implemented domain and a frozen model/prompt with a shared validator and execution policy. Cross-arena and high-fidelity transfer require the additional arena or ROS navigation replay. See the run protocol for commands and pilot details. [Experiments](experiments.md) · [Submission manuscript](main.tex)
+The simulation results support the recovery table, paired ordering comparison, and failure-rate figure. The remaining physical and speech rows need their respective measurements. PDDL and LLM comparison rows require an implemented domain and a frozen model/prompt with a shared validator and execution policy. Cross-arena and high-fidelity transfer require the additional arena or ROS navigation replay. See the run protocol for commands and pilot details. [Experiments](experiments.md) · [Failure-rate figure](results/paper-failure-rates.pdf)
 
 ## Evidence and reproduction
 

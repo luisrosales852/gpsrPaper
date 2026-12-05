@@ -36,13 +36,10 @@ python3 run_scenarios.py -v    # also print the merged ordering per scenario
 pip install -r requirements.txt   # py_trees==2.2.3
 ```
 
-### Testing against the original paper
+### Testing the planner objective
 
-Use `git show 8e77cd4:main.tex` to read the earliest paper in this repository.
-The copy on `origin/main` at the time of the comparison has the same contents.
-The Objective subsection and Proposition 1 give a testable claim for a
-failure-free batch. The merger should return a feasible order with the lowest
-modeled cost among all orders of its atomic segments.
+For a failure-free batch, the merger should return a feasible order with the
+lowest modeled cost among all orders of its atomic segments.
 
 ```sh
 .venv/bin/python -m pytest -q tests/test_paper_objective.py
@@ -194,7 +191,8 @@ comparison. `out/recovery/results.json` records completed goals, partial
 credit, elapsed time and distance including return, and goals recovered by
 deferral. The fixture rubric awards one unit per correct report or delivery
 and half a unit for an unfinished command with a verified pick or correct
-intermediate observation. The [paper](main.tex) reports the comparison.
+intermediate observation. The comparison is recorded in the
+[experiment results](results.md#deterministic-recovery).
 The simulator records evidence for the published bonus criteria in the
 nominal case. Plan demonstration and official points require live evidence.
 See the [home2 port notes](improvements.md#8-local-recovery-and-shared-deadline)
@@ -306,6 +304,7 @@ symptom traced to upstream LLM decomposition, not to this code.
 
 ## Provenance / licensing — UNRESOLVED
 
+- Confirm manuscript author order and affiliations.
 - Source: `github.com/RoBorregos/home2`, `task_manager/task_manager/gpsr/`.
 - **home2 has no LICENSE file.** Settle licensing with RoBorregos before this repo
   goes public.

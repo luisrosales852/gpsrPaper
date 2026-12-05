@@ -1,6 +1,6 @@
 # Experiments for the GPSR paper
 
-Use [main.tex](main.tex) as the submission manuscript. The central questions are whether the merger produces a correct interleaving, whether the robot saves time or motion while completing the same goals, and what it gains or loses by revisiting a failed information task. The first question can be tested on a parked Orin. The other two need independently observed physical outcomes.
+The central questions are whether the merger produces a correct interleaving, whether the robot saves time or motion while completing the same goals, and what it gains or loses by revisiting a failed information task. The first question can be tested on a parked Orin. The other two need independently observed physical outcomes.
 
 | When | Study | Deliverable for the paper |
 |---|---|---|
@@ -177,11 +177,11 @@ Measure goals recovered, wrong or duplicate reports, extra distance/time, surviv
 
 Once parameters are frozen, draw fresh held-out triples and execute with live speech, plan demonstration, skills and return. Start with six triples and counterbalance across speakers and orderings. Record rephrasing, human assistance, what the operator actually heard, independent task outcomes, and measured time/distance. Start the clock at the agreed trial boundary and log pauses and time spent before planning. Apply the stated scoring edition consistently. Report lab-assessed bonus eligibility and any awarded competition points in separate fields. Official competition results belong in the manuscript when an actual score sheet exists. [GPSR procedure](https://github.com/RoboCupAtHome/RuleBook/blob/2026.2/tasks/GPSR.tex) · [Seven-minute score sheet](https://github.com/RoboCupAtHome/RuleBook/blob/2026.2/scoresheets/GPSR.tex)
 
-## 4. Optional comparisons already named in the drafts
+## 4. Optional comparisons
 
 | Question | Experiment and evidence needed to keep the claim |
 |---|---|
-| What should the robot do near the deadline? | Replay the two-job fixture from [main-endgame.tex](main-endgame.tex). Sweep 0–45 s in 1 s and 5 s bins against exhaustive enumeration. Then replace fixture times with held-out measured durations, vary the start pose and remaining budget, and compare ordinary ordering with deadline-aware choice on actual goals and on-time return. |
+| What should the robot do near the deadline? | Replay the [two-job fixture](scenarios/endgame_25s.json). Sweep 0–45 s in 1 s and 5 s bins against exhaustive enumeration. Then replace fixture times with held-out measured durations, vary the start pose and remaining budget, and compare ordinary ordering with deadline-aware choice on actual goals and on-time return. |
 | What is the gap to an optimal stochastic policy? | Run `python3 -m sim.stochastic scenarios/benchmark_2027.json --out out/experiments/oracle.json` for each layout (supply `--apartment sim/apartment_partitioned.json` and a different output on the second run). Compare exact backward induction and receding-horizon decisions under identical duration, outcome, deadline and reward models. Report expected value differences by failure rate and an example of a changed decision. The bound applies to the specified abstract model. |
 | Are PDDL or LLM merging competitive? | If retaining these baseline rows, implement the PDDL domain and pin the LLM version, prompt, seed policy, timeout and invalid-plan handling. Give them identical parsed goals, a common plan validator, action costs, and the same execution policy. Report planning time and invalid plans as well as execution outcomes. |
 | Do simulated conclusions transfer across environments? | Add a distinct arena and, if retaining the high-fidelity simulation claim, replay a prespecified subset using the full ROS navigation stack. Compare measured paths, action times and ordering of policy outcomes against the paired pilot. |
@@ -199,4 +199,4 @@ Keep one row per run with batch ID, policy and settings, layout, seed/reset, clo
 
 Use the batch as the unit for paired inference. Publish paired differences and denominators, plus descriptive medians/ranges for small physical pilots. With a larger held-out collection, bootstrap **batches** for confidence intervals, preserving all repeats and policies within a sampled batch. Report solved goals, partial pilot units and referee points in their own units. Size any follow-up from the variability of paired differences observed in the pilot.
 
-Populate the runtime and failure-stage tables from parked measurements, the ordering and robustness figures from paired comparisons, and the hardware results from observed goals and returns. For each planned table row in [main.tex](main.tex), either attach completed evidence or move the comparison to future work. Use the measured cost of unsuccessful revisits as well as successful recoveries in the conclusion.
+Populate the runtime and failure-stage tables from parked measurements, the ordering and robustness figures from paired comparisons, and the hardware results from observed goals and returns. For each planned table row, either attach completed evidence or move the comparison to future work. Use the measured cost of unsuccessful revisits as well as successful recoveries in the conclusion.

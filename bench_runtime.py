@@ -2,7 +2,7 @@
 """Planner runtime on random GPSR-shaped batches (paper Table "Planner runtime").
 
     python3 bench_runtime.py            # plain table
-    python3 bench_runtime.py --latex    # rows for main.tex
+    python3 bench_runtime.py --latex    # LaTeX table rows
 """
 
 import argparse

@@ -1,8 +1,8 @@
 # Improvements to port to the robot (home2)
 
-Changes made in `gpsrPaper/gpsr_merger/` that are **not yet in
-`RoBorregos/home2`** (`task_manager/task_manager/gpsr/merger.py`, branch
-`qwenUpgrade`). Newest first.
+Porting and verification notes for changes made in `gpsrPaper/gpsr_merger/`.
+The [experiment results](results.md#ros-adapter-validation) record checks on the
+tested `RoBorregos/home2` port. Physical verification remains pending.
 
 ---
 
@@ -569,8 +569,6 @@ The new solver runs the DP directly on `(k, last_cmd)`:
   savings. The new cap is on the state count `n · ∏(L_c+1)` (`_STATE_CAP =
   200_000`). That bound is never larger than 2^M, and it only triggers for
   batches of many one- or two-segment commands.
-- **The paper's claim is now true.** `main.tex` (contributions, §Method,
-  Alg. 1, runtime table) describes this DP.
 - **It's the right state for the next features.** Replanning after a failure,
   the interleaving-bonus bit, the time limit and the failure MDP all add fields
   to this small state. Adding them to a 2^M state was not practical.
